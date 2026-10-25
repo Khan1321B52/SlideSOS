@@ -53,6 +53,8 @@ Three actions, three shortcuts:
 
 ## Install
 
+The .zip file is now uploaded in [Releases](https://github.com/03acb153-b8e9/pdf-explainer/releases)
+
 ### Chromium, Edge, Brave, Vivaldi
 
 ```bash
