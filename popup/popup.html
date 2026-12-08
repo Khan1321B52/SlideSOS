@@ -1,12 +1,12 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="zh-CN">
   <head>
     <meta charset="utf-8" />
-    <title>PDF Explainer</title>
+    <title>SlideSOS</title>
     <link rel="stylesheet" href="../ui/ui.css" />
     <style>
       body {
-        width: 320px;
+        width: 340px;
         margin: 0;
         padding: 16px 16px 14px;
         background: var(--pe-bg);
@@ -18,24 +18,25 @@
       .pe-popup-head {
         display: flex;
         align-items: center;
-        gap: 8px;
-        margin-bottom: 14px;
+        gap: 9px;
+        margin-bottom: 12px;
       }
 
       .pe-popup-mark {
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        width: 26px;
-        height: 26px;
-        border-radius: 7px;
+        width: 28px;
+        height: 28px;
+        border-radius: 8px;
         background: var(--pe-accent);
         color: var(--pe-accent-fg);
+        flex: 0 0 auto;
       }
 
       .pe-popup-title {
-        font-size: 13.5px;
-        font-weight: 650;
+        font-size: 14px;
+        font-weight: 660;
         letter-spacing: -0.01em;
       }
 
@@ -44,12 +45,54 @@
         color: var(--pe-fg-faint);
       }
 
+      .pe-popup-status {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        padding: 9px 11px;
+        margin-bottom: 12px;
+        border-radius: 10px;
+        border: 1px solid var(--pe-line);
+        background: var(--pe-surface-2);
+        font-size: 11.5px;
+      }
+
+      .pe-popup-status-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+
+      .pe-popup-badge {
+        color: var(--pe-fg-dim);
+        font-weight: 500;
+      }
+
+      .pe-popup-warn-link {
+        color: var(--pe-danger);
+        cursor: pointer;
+        text-decoration: underline;
+        background: none;
+        border: 0;
+        padding: 0;
+        font: inherit;
+        text-align: left;
+      }
+
+      .pe-popup-primary-btn {
+        width: 100%;
+        height: 38px;
+        margin-bottom: 14px;
+        font-size: 13px;
+      }
+
       .pe-popup-label {
         display: block;
         margin-bottom: 6px;
         font-size: 10.5px;
         font-weight: 700;
-        letter-spacing: 0.1em;
+        letter-spacing: 0.08em;
         text-transform: uppercase;
         color: var(--pe-fg-faint);
       }
@@ -69,8 +112,8 @@
         display: flex;
         flex-direction: column;
         gap: 6px;
-        margin-top: 16px;
-        padding-top: 14px;
+        margin-top: 14px;
+        padding-top: 12px;
         border-top: 1px solid var(--pe-line);
       }
 
@@ -98,27 +141,35 @@
     <div class="pe-popup-head">
       <span class="pe-popup-mark" id="pePopupMark"></span>
       <div>
-        <div class="pe-popup-title">PDF Explainer</div>
-        <div class="pe-popup-sub">Translate &amp; explain any PDF</div>
+        <div class="pe-popup-title">SlideSOS</div>
+        <div class="pe-popup-sub" id="pePopupSub">课堂课件应急回答助手 · PDF / PPTX / PPT</div>
       </div>
     </div>
 
-    <label class="pe-popup-label" for="peUrlInput">Open a PDF by URL</label>
+    <div class="pe-popup-status" id="peStatusBox">
+      <div class="pe-popup-status-row">
+        <span class="pe-popup-badge" id="peStatusPreset"></span>
+      </div>
+      <div class="pe-popup-status-row" id="peStatusAiRow"></div>
+    </div>
+
+    <button id="peOpenFile" class="pe-btn pe-btn-primary pe-popup-primary-btn" type="button">
+      打开本地课件（PDF / PPTX / PPT）
+    </button>
+
+    <label class="pe-popup-label" id="peUrlLabel" for="peUrlInput">或输入在线课件链接</label>
     <div class="pe-popup-row">
-      <input id="peUrlInput" class="pe-input" type="text" spellcheck="false" placeholder="https://example.com/file.pdf" />
-      <button id="peOpenUrl" class="pe-btn pe-btn-primary" type="button">Open</button>
+      <input id="peUrlInput" class="pe-input" type="text" spellcheck="false" placeholder="https://example.com/lecture.pdf 或 .pptx" />
+      <button id="peOpenUrl" class="pe-btn pe-btn-ghost" type="button">打开</button>
     </div>
     <div class="pe-popup-hint" id="peHint"></div>
 
     <div class="pe-popup-actions">
-      <button id="peOpenSettings" class="pe-btn pe-btn-ghost" type="button">Settings…</button>
-      <button id="peOpenSample" class="pe-btn pe-btn-ghost" type="button">Open the sample PDF</button>
+      <button id="peOpenSettings" class="pe-btn pe-btn-ghost" type="button">设置 API 与老师预设…</button>
+      <button id="peOpenSample" class="pe-btn pe-btn-ghost" type="button">打开内置示例 PDF</button>
     </div>
 
-    <p class="pe-popup-note">
-      PDFs you open in the browser are handed over automatically. Select text in the
-      viewer, then press your shortcut to translate or explain it.
-    </p>
+    <p class="pe-popup-note" id="pePopupNote"></p>
 
     <script src="popup.js" type="module"></script>
   </body>

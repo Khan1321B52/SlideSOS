@@ -1,13 +1,15 @@
 /**
- * "AI Answer" capture mode: dim the viewer, let the user drag a rectangle over
- * the page, preview the pixels that will be cropped and, on confirm, produce a
- * PNG plus the text that lies inside the rectangle.
+ * SlideSOS — Region capture & whole-slide capture for PDF.js AND PPTX/PPT slides.
  *
- * The preview is drawn from the already rendered PDF.js page canvases, so what
- * the user sees inside the marquee is exactly what the assistant receives.
+ * - startRegionCapture(): drag a rectangle over any diagram/formula/question;
+ *   confirm with ⚡ (immediate SOS answer with active preset) or ✓ (send to sidebar
+ *   composer to type a custom question).
+ * - captureCurrentPage(): one-click capture of the current PDF page or PPT slide
+ *   (image + text + speaker notes) with zero manual dragging.
  */
 
 import { el, icon } from "./dom.js";
+import { t } from "./i18n.js";
 
 function normalizeRect(x1, y1, x2, y2) {
   return {
@@ -27,12 +29,36 @@ function pageCanvas(page) {
   return page.querySelector(".canvasWrapper canvas") || page.querySelector("canvas");
 }
 
-function pageHits(rect) {
+function pageHits(rect, pptStages = null) {
+  const hits = [];
+
+  if (pptStages && pptStages.length) {
+    for (const stage of pptStages) {
+      const box = stage.box;
+      const left = Math.max(rect.left, box.left);
+      const top = Math.max(rect.top, box.top);
+      const right = Math.min(rect.right, box.right);
+      const bottom = Math.min(rect.bottom, box.bottom);
+      if (right - left < 1 || bottom - top < 1) {
+        continue;
+      }
+      hits.push({
+        pageNumber: stage.pageNumber,
+        canvas: stage.canvas,
+        box,
+        left,
+        top,
+        right,
+        bottom,
+      });
+    }
+    return hits;
+  }
+
   const viewer = document.getElementById("viewer");
   if (!viewer) {
     return [];
   }
-  const hits = [];
   for (const page of viewer.querySelectorAll(".page")) {
     const canvas = pageCanvas(page);
     if (!canvas || !isVisible(canvas)) {
@@ -46,17 +72,25 @@ function pageHits(rect) {
     if (right - left < 1 || bottom - top < 1) {
       continue;
     }
-    hits.push({ page, canvas, box, left, top, right, bottom });
+    hits.push({
+      pageNumber: Number(page.dataset.pageNumber) || 1,
+      canvas,
+      box,
+      left,
+      top,
+      right,
+      bottom,
+    });
   }
   return hits;
 }
 
 /**
- * Draws the page pixels under `rect` into `target` and returns the page numbers
+ * Draws the page/slide pixels under `rect` into `target` and returns the page numbers
  * that contributed to the image.
  */
-function drawRegion(target, rect, { maxWidth = 0 } = {}) {
-  const hits = pageHits(rect);
+function drawRegion(target, rect, { maxWidth = 0, pptStages = null } = {}) {
+  const hits = pageHits(rect, pptStages);
   if (!hits.length) {
     return null;
   }
@@ -92,21 +126,22 @@ function drawRegion(target, rect, { maxWidth = 0 } = {}) {
     );
   }
 
-  return hits
-    .map((hit) => Number(hit.page.dataset.pageNumber))
-    .filter((value) => Number.isFinite(value) && value > 0);
+  return [...new Set(hits.map((hit) => hit.pageNumber).filter((v) => Number.isFinite(v) && v > 0))];
 }
 
-/** Text layer spans whose centre falls inside the rectangle, in reading order. */
-function extractText(rect) {
-  const spans = document.querySelectorAll("#viewer .textLayer span");
+/** Text nodes whose centre falls inside the rectangle, in reading order. */
+function extractText(rect, isPpt = false) {
+  const selector = isPpt
+    ? "#pePptViewer .pe-ppt-para span, #pePptViewer .pe-ppt-table td, #pePptViewer .pe-ppt-table th"
+    : "#viewer .textLayer span";
+  const nodes = document.querySelectorAll(selector);
   const items = [];
-  for (const span of spans) {
-    const text = span.textContent;
+  for (const node of nodes) {
+    const text = node.textContent;
     if (!text || !text.trim()) {
       continue;
     }
-    const box = span.getBoundingClientRect();
+    const box = node.getBoundingClientRect();
     if (box.width === 0 && box.height === 0) {
       continue;
     }
@@ -136,17 +171,104 @@ function extractText(rect) {
 }
 
 /**
- * Starts capture mode.
- * @param {{ onComplete: Function, onCancel: Function }} handlers
+ * Captures the currently active PDF page or PPT slide (image + text + speaker notes)
+ * with zero manual dragging — built for instant classroom cold-call rescue.
  */
-export function startRegionCapture({ onComplete, onCancel }) {
+export async function captureCurrentPage({ includeImage = true, pptViewer = null, pageNumber = null } = {}) {
+  if (pptViewer?.isOpen()) {
+    const targetPage = Number(pageNumber) || pptViewer.getCurrentPage() || 1;
+    const slide = pptViewer.getSlide(targetPage);
+    if (!slide) {
+      return null;
+    }
+    const text = pptViewer.getPageText(targetPage);
+    let image = "";
+    if (includeImage) {
+      try {
+        image = await pptViewer.renderSlideDataUrl(targetPage, 1280);
+      } catch (error) {
+        console.warn("[SlideSOS] could not rasterize PPT slide", error);
+      }
+    }
+    if (!text && !image) {
+      return null;
+    }
+    return {
+      pageNumber: targetPage,
+      pages: [targetPage],
+      text,
+      notes: slide.notes || "",
+      image,
+      isFullPage: true,
+      isPpt: true,
+    };
+  }
+
+  const app = window.PDFViewerApplication;
+  const doc = app?.pdfDocument;
+  if (!doc) {
+    return null;
+  }
+
+  const targetPage = Number(pageNumber) || Number(app.page) || 1;
+  let text = "";
+  try {
+    const page = await doc.getPage(targetPage);
+    const textContent = await page.getTextContent();
+    text = textContent.items
+      .map((item) => item.str || "")
+      .join(" ")
+      .replace(/\s+/g, " ")
+      .trim();
+  } catch (error) {
+    console.warn("[SlideSOS] could not read current PDF page text", error);
+  }
+
+  let image = "";
+  if (includeImage) {
+    const pageEl = document.querySelector(`#viewer .page[data-page-number="${targetPage}"]`);
+    const canvas = pageEl ? pageCanvas(pageEl) : null;
+    if (canvas && canvas.width > 0 && canvas.height > 0) {
+      const maxWidth = 1440;
+      const scale = canvas.width > maxWidth ? maxWidth / canvas.width : 1;
+      const out = document.createElement("canvas");
+      out.width = Math.max(1, Math.round(canvas.width * scale));
+      out.height = Math.max(1, Math.round(canvas.height * scale));
+      const ctx = out.getContext("2d");
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, out.width, out.height);
+      ctx.drawImage(canvas, 0, 0, out.width, out.height);
+      image = out.toDataURL("image/png");
+    }
+  }
+
+  if (!text && !image) {
+    return null;
+  }
+
+  return {
+    pageNumber: targetPage,
+    pages: [targetPage],
+    text,
+    notes: "",
+    image,
+    isFullPage: true,
+    isPpt: false,
+  };
+}
+
+/**
+ * Starts interactive region capture mode (works on both PDF pages & PPT slides).
+ */
+export function startRegionCapture({ uiLang = "zh", pptStages = null, onComplete, onCancel }) {
+  const isPpt = Boolean(pptStages && pptStages.length);
   document.documentElement.setAttribute("data-pe-hotkeys-paused", "");
 
   const hint = el("div", { class: "pe-capture-hint" }, [
-    icon("search", { size: 14 }),
-    el("span", { text: "Drag to select an area of the page" }),
-    el("kbd", { text: "Esc" }),
-    el("span", { text: "to cancel" }),
+    icon("crop", { size: 14 }),
+    el("span", { text: t(uiLang, "capHint") }),
+    el("span", { class: "pe-capture-hint-sep", text: "·" }),
+    el("span", { text: t(uiLang, "capEnterHint") }),
   ]);
 
   const dim = el("div", { class: "pe-capture-dim" });
@@ -154,17 +276,38 @@ export function startRegionCapture({ onComplete, onCancel }) {
   const marquee = el("div", { class: "pe-marquee" }, [preview]);
   marquee.hidden = true;
 
+  const explainNowButton = el(
+    "button",
+    {
+      class: "pe-capture-action pe-capture-confirm pe-capture-action-wide",
+      type: "button",
+      title: t(uiLang, "capConfirmExplain"),
+    },
+    [icon("bolt", { size: 14 }), el("span", { text: t(uiLang, "selExplain") })],
+  );
   const confirmButton = el(
     "button",
-    { class: "pe-capture-action pe-capture-confirm", type: "button", title: "Use this selection" },
-    [icon("check", { size: 16 })],
+    {
+      class: "pe-capture-action pe-capture-secondary",
+      type: "button",
+      title: t(uiLang, "capConfirmAsk"),
+    },
+    [icon("check", { size: 15 })],
   );
   const cancelButton = el(
     "button",
-    { class: "pe-capture-action pe-capture-cancel", type: "button", title: "Cancel" },
-    [icon("close", { size: 16 })],
+    {
+      class: "pe-capture-action pe-capture-cancel",
+      type: "button",
+      title: t(uiLang, "capCancel"),
+    },
+    [icon("close", { size: 15 })],
   );
-  const actions = el("div", { class: "pe-capture-actions" }, [confirmButton, cancelButton]);
+  const actions = el("div", { class: "pe-capture-actions" }, [
+    explainNowButton,
+    confirmButton,
+    cancelButton,
+  ]);
   actions.hidden = true;
 
   const layer = el("div", { class: "pe-capture-layer" }, [dim, hint, marquee, actions]);
@@ -195,7 +338,7 @@ export function startRegionCapture({ onComplete, onCancel }) {
     marquee.style.top = `${rect.top}px`;
     marquee.style.width = `${rect.right - rect.left}px`;
     marquee.style.height = `${rect.bottom - rect.top}px`;
-    drawRegion(preview, rect, { maxWidth: 1200 });
+    drawRegion(preview, rect, { maxWidth: 1200, pptStages });
   };
 
   const schedulePaint = () => {
@@ -209,10 +352,11 @@ export function startRegionCapture({ onComplete, onCancel }) {
     if (!rect) {
       return;
     }
+    const barWidth = 188;
     const top = Math.min(rect.bottom + 10, window.innerHeight - 52);
-    const left = Math.min(rect.right, window.innerWidth - 92);
+    const left = Math.min(rect.right, window.innerWidth - 12);
     actions.style.top = `${Math.max(8, top)}px`;
-    actions.style.left = `${Math.max(8, left - 84)}px`;
+    actions.style.left = `${Math.max(8, left - barWidth)}px`;
   };
 
   const cleanup = () => {
@@ -236,24 +380,26 @@ export function startRegionCapture({ onComplete, onCancel }) {
     onCancel?.();
   };
 
-  const confirm = () => {
+  const confirm = ({ autoSend = false } = {}) => {
     if (finished || !rect) {
       return;
     }
     const selected = rect;
     const output = document.createElement("canvas");
-    const pages = drawRegion(output, selected, { maxWidth: 1600 });
+    const pages = drawRegion(output, selected, { maxWidth: 1600, pptStages });
     if (!pages) {
       cancel();
       return;
     }
-    const text = extractText(selected);
+    const text = extractText(selected, isPpt);
     cleanup();
     onComplete?.({
       image: output.toDataURL("image/png"),
       pages,
       text,
       rect: selected,
+      autoSend,
+      isPpt,
     });
   };
 
@@ -265,12 +411,11 @@ export function startRegionCapture({ onComplete, onCancel }) {
     } else if (event.key === "Enter" && rect) {
       event.preventDefault();
       event.stopPropagation();
-      confirm();
+      confirm({ autoSend: true });
     }
   }
 
   layer.addEventListener("pointerdown", (event) => {
-    // Clicks on the ✓ / ✕ buttons must not start a new selection.
     if (event.button !== 0 || event.target.closest(".pe-capture-actions")) {
       return;
     }
@@ -308,9 +453,13 @@ export function startRegionCapture({ onComplete, onCancel }) {
     actions.hidden = false;
   });
 
+  explainNowButton.addEventListener("click", (event) => {
+    event.stopPropagation();
+    confirm({ autoSend: true });
+  });
   confirmButton.addEventListener("click", (event) => {
     event.stopPropagation();
-    confirm();
+    confirm({ autoSend: false });
   });
   cancelButton.addEventListener("click", (event) => {
     event.stopPropagation();

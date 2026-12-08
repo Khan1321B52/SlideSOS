@@ -1,12 +1,17 @@
 {
   "manifest_version": 2,
-  "name": "PDF Explainer",
-  "version": "1.0.0",
-  "description": "Read foreign or complex PDFs with built-in Google Translate and AI explanations, inside a PDF.js viewer.",
+  "name": "SlideSOS",
+  "version": "1.2.0",
+  "description": "课堂课件应急回答助手（支持 PDF / PPTX / PPT）：结合整份课件上下文与自定义老师预设，一键生成可直接照着念的口头回答、提前预测点名题、框选识图拆解流程图。",
   "browser_specific_settings": {
     "gecko": {
-      "id": "pdf-explainer@example.org",
-      "strict_min_version": "115.0"
+      "id": "{0d906010-3bea-42ac-aff4-11b3eeaac986}",
+      "strict_min_version": "140.0",
+      "data_collection_permissions": {
+        "required": [
+          "websiteContent"
+        ]
+      }
     }
   },
   "permissions": [
@@ -22,7 +27,7 @@
     ]
   },
   "browser_action": {
-    "default_title": "PDF Explainer",
+    "default_title": "SlideSOS",
     "default_popup": "popup/popup.html",
     "default_icon": {
       "48": "icons/icon.svg",

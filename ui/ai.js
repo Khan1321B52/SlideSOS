@@ -1,9 +1,13 @@
 /**
- * Minimal OpenAI-compatible chat client (DeepSeek, OpenAI, or any compatible
- * endpoint). Supports streaming responses and vision input.
+ * Minimal OpenAI-compatible chat client (DeepSeek, BigModel/GLM, DashScope,
+ * Moonshot/Kimi, SiliconFlow, OpenAI, OpenRouter, Ollama, or any compatible
+ * endpoint). Supports streaming responses, vision input, preset prompts,
+ * and quick connection testing.
  */
 
 import { languageNameForPrompt } from "./languages.js";
+import { resolveUiLang, t } from "./i18n.js";
+import { getActivePreset } from "./presets.js";
 
 export class AIError extends Error {
   constructor(message, { status = 0, detail = "" } = {}) {
@@ -14,10 +18,35 @@ export class AIError extends Error {
   }
 }
 
-export function chatEndpoint(baseUrl) {
+export function isLocalEndpoint(baseUrl) {
+  const value = String(baseUrl || "").trim();
+  if (!value) {
+    return false;
+  }
+  try {
+    const parsed = new URL(value);
+    return (
+      parsed.hostname === "localhost" ||
+      parsed.hostname === "127.0.0.1" ||
+      parsed.hostname === "0.0.0.0" ||
+      parsed.hostname === "[::1]"
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function hasUsableCredentials(settings) {
+  if (!settings?.aiBaseUrl) {
+    return false;
+  }
+  return Boolean(settings.aiApiKey) || isLocalEndpoint(settings.aiBaseUrl);
+}
+
+export function chatEndpoint(baseUrl, uiLang = "zh") {
   const base = String(baseUrl || "").trim().replace(/\/+$/, "");
   if (!base) {
-    throw new AIError("No AI platform URL configured. Open Settings to add one.");
+    throw new AIError(t(uiLang, "errNoUrl"));
   }
   if (/\/chat\/completions$/i.test(base)) {
     return base;
@@ -25,36 +54,47 @@ export function chatEndpoint(baseUrl) {
   return `${base}/chat/completions`;
 }
 
-export function buildSystemPrompt(settings) {
+export function buildSystemPrompt(settings, preset = null) {
+  const active = preset || getActivePreset(settings);
   const language = languageNameForPrompt(settings.aiLanguage);
-  return [
-    "You are PDF Explainer, an assistant embedded in a PDF reader.",
-    "The user selects passages or regions of a PDF and asks you about them.",
+  const parts = [
     `Always answer in ${language}.`,
-    "Be accurate and concrete. Start with the meaning in one sentence, then explain",
-    "key terms, grammar or structure when useful. Use short paragraphs and bullet",
-    "points, never invent content that is not supported by the selection.",
-    "If the selection is too small or ambiguous, say what you can and ask one brief question.",
-  ].join(" ");
+    active?.systemPrompt ||
+      "You are SlideSOS, an emergency classroom cold-call AI copilot inside a PDF/PPT slide viewer. Give concise, speak-out-loud answers grounded in the slide context.",
+    "Never invent facts unsupported by the selection or slide context.",
+  ];
+  return parts.filter(Boolean).join("\n\n");
 }
 
 const EXPLAIN_PROMPTS = {
-  zh: "解释这段内容：它是什么意思，有哪些关键术语，在文档里起什么作用。",
+  zh: "解释这段内容：它是什么意思，有哪些关键术语，在课件里起什么作用。",
   en: "Explain this content: what it means, any key terms, and its role in the document.",
   ja: "この内容を説明してください。意味、重要な用語、文書内での役割を含めてください。",
   ko: "이 내용을 설명해 주세요. 의미, 핵심 용어, 문서에서의 역할을 포함해 주세요.",
   fr: "Explique ce contenu : son sens, les termes clés et son rôle dans le document.",
   de: "Erkläre diesen Inhalt: Bedeutung, Schlüsselbegriffe und seine Rolle im Dokument.",
   es: "Explica este contenido: qué significa, los términos clave y su función en el documento.",
-  ru: "Объясни этот фрагмент: смысл, ключевые термины и его роль в документе.",
-  pt: "Explique este conteúdo: o que significa, os termos-chave e seu papel no documento.",
-  it: "Spiega questo contenuto: cosa significa, i termini chiave e il suo ruolo nel documento.",
-  ar: "اشرح هذا المحتوى: معناه، المصطلحات الأساسية، ودوره في المستند.",
 };
 
-export function defaultExplainPrompt(languageCode) {
-  const base = String(languageCode || "en").split("-")[0];
+export function defaultExplainPrompt(settings, preset = null) {
+  const active = preset || getActivePreset(settings);
+  if (active?.explainPrompt) {
+    return active.explainPrompt;
+  }
+  const base = String(settings?.aiLanguage || "zh").split("-")[0];
   return EXPLAIN_PROMPTS[base] || EXPLAIN_PROMPTS.en;
+}
+
+export function defaultPredictPrompt(settings, preset = null) {
+  const active = preset || getActivePreset(settings);
+  if (active?.predictPrompt) {
+    return active.predictPrompt;
+  }
+  const base = String(settings?.aiLanguage || "zh").split("-")[0];
+  if (base === "zh") {
+    return "结合当前页和课件上下文，预测老师讲到这一页最可能点名提问的 3 个问题，并为每个问题给出 20 秒内可口头回答的要点。";
+  }
+  return "Based on this slide and surrounding context, predict the 3 most likely questions a professor would cold-call students on, with concise spoken answers.";
 }
 
 function extractErrorDetail(bodyText) {
@@ -73,20 +113,21 @@ function extractErrorDetail(bodyText) {
   return bodyText.slice(0, 300);
 }
 
-function friendlyError(status, detail) {
+function friendlyError(uiLang, status, detail) {
+  const suffix = detail ? ` (${detail})` : "";
   if (status === 401 || status === 403) {
-    return `The API key was rejected (${status}). Check the key in Settings. ${detail}`.trim();
+    return t(uiLang, "errAuth", { status, detail: suffix });
   }
   if (status === 404) {
-    return `Endpoint or model not found (404). Check the AI platform URL and model name. ${detail}`.trim();
+    return t(uiLang, "errNotFound", { status, detail: suffix });
   }
   if (status === 429) {
-    return "The AI platform is rate limiting requests. Try again in a moment.";
+    return t(uiLang, "errRateLimit");
   }
   if (status >= 500) {
-    return `The AI platform had a server error (${status}). ${detail}`.trim();
+    return t(uiLang, "errServer", { status, detail: suffix });
   }
-  return `Request failed (${status}). ${detail}`.trim();
+  return t(uiLang, "errFailed", { status, detail: suffix });
 }
 
 function messagesContainImage(messages) {
@@ -110,25 +151,84 @@ function stripImages(messages) {
   });
 }
 
+function buildAuthHeaders(settings) {
+  const headers = { "Content-Type": "application/json" };
+  if (settings.aiApiKey) {
+    headers.Authorization = `Bearer ${settings.aiApiKey}`;
+  }
+  return headers;
+}
+
+/**
+ * Lightweight probe to verify Base URL, API key, and model name from Settings.
+ */
+export async function testConnection(settings) {
+  const uiLang = resolveUiLang(settings.uiLanguage);
+  if (!hasUsableCredentials(settings)) {
+    throw new AIError(t(uiLang, "errNoKey"));
+  }
+  const endpoint = chatEndpoint(settings.aiBaseUrl, uiLang);
+  const started = performance.now();
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 18000);
+
+  try {
+    let response;
+    try {
+      response = await fetch(endpoint, {
+        method: "POST",
+        signal: controller.signal,
+        headers: buildAuthHeaders(settings),
+        body: JSON.stringify({
+          model: settings.aiModel || "deepseek-chat",
+          messages: [{ role: "user", content: "Reply with OK only." }],
+          max_tokens: 16,
+          stream: false,
+          temperature: 0,
+        }),
+      });
+    } catch (error) {
+      throw new AIError(t(uiLang, "errReach", { endpoint }), {
+        detail: String(error?.message || error),
+      });
+    }
+
+    if (!response.ok) {
+      const detail = extractErrorDetail(await response.text().catch(() => ""));
+      throw new AIError(friendlyError(uiLang, response.status, detail), {
+        status: response.status,
+        detail,
+      });
+    }
+
+    const raw = await response.text();
+    let json = null;
+    try {
+      json = JSON.parse(raw);
+    } catch {
+      // ignore
+    }
+    const reply = json?.choices?.[0]?.message?.content ?? "";
+    const latencyMs = Math.max(1, Math.round(performance.now() - started));
+    return { ok: true, latencyMs, reply: String(reply).trim() };
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 /**
  * Sends a chat request and streams the answer back.
- *
- * @param {object} options
- * @param {object} options.settings current settings (model, key, url)
- * @param {Array}  options.messages OpenAI style message array
- * @param {AbortSignal} [options.signal]
- * @param {(chunk: string) => void} [options.onDelta]
- * @param {(notice: string) => void} [options.onNotice]
- * @returns {Promise<string>} full answer text
  */
 export async function streamChat({ settings, messages, signal, onDelta, onNotice }) {
-  if (!settings.aiApiKey) {
-    throw new AIError("No API key configured. Open Settings and paste your key.");
+  const uiLang = resolveUiLang(settings.uiLanguage);
+  if (!hasUsableCredentials(settings)) {
+    throw new AIError(t(uiLang, "errNoKey"));
   }
 
   const attempt = async (payloadMessages) =>
     requestCompletion({
       settings,
+      uiLang,
       messages: payloadMessages,
       signal,
       onDelta,
@@ -142,20 +242,20 @@ export async function streamChat({ settings, messages, signal, onDelta, onNotice
       error.status >= 400 &&
       error.status < 500 &&
       messagesContainImage(messages) &&
-      /image|vision|media|unsupported|invalid/i.test(error.detail || error.message);
+      /image|vision|media|multimodal|unsupported|invalid|content/i.test(
+        `${error.detail || ""} ${error.message || ""}`,
+      );
 
     if (imageFailure) {
-      onNotice?.(
-        "This model cannot read images, so only the text in the selection was sent. Enable a vision model to analyse pictures.",
-      );
+      onNotice?.(t(uiLang, "errVisionFallback"));
       return attempt(stripImages(messages));
     }
     throw error;
   }
 }
 
-async function requestCompletion({ settings, messages, signal, onDelta }) {
-  const endpoint = chatEndpoint(settings.aiBaseUrl);
+async function requestCompletion({ settings, uiLang, messages, signal, onDelta }) {
+  const endpoint = chatEndpoint(settings.aiBaseUrl, uiLang);
   const body = {
     model: settings.aiModel || "deepseek-chat",
     messages,
@@ -168,25 +268,21 @@ async function requestCompletion({ settings, messages, signal, onDelta }) {
     response = await fetch(endpoint, {
       method: "POST",
       signal,
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${settings.aiApiKey}`,
-      },
+      headers: buildAuthHeaders(settings),
       body: JSON.stringify(body),
     });
   } catch (error) {
     if (error?.name === "AbortError") {
       throw error;
     }
-    throw new AIError(
-      `Could not reach ${endpoint}. Check your connection and the platform URL.`,
-      { detail: String(error?.message || error) },
-    );
+    throw new AIError(t(uiLang, "errReach", { endpoint }), {
+      detail: String(error?.message || error),
+    });
   }
 
   if (!response.ok) {
     const detail = extractErrorDetail(await response.text().catch(() => ""));
-    throw new AIError(friendlyError(response.status, detail), {
+    throw new AIError(friendlyError(uiLang, response.status, detail), {
       status: response.status,
       detail,
     });
@@ -194,13 +290,13 @@ async function requestCompletion({ settings, messages, signal, onDelta }) {
 
   const contentType = response.headers.get("content-type") || "";
   if (response.body && contentType.includes("text/event-stream")) {
-    return readEventStream(response, onDelta);
+    return readEventStream(response, onDelta, uiLang);
   }
 
   // Gateways occasionally mislabel SSE payloads, so sniff the body.
   const raw = await response.text();
   if (/^\s*data:/.test(raw.trimStart())) {
-    const parser = createSseParser(onDelta);
+    const parser = createSseParser(onDelta, uiLang);
     parser.push(raw);
     parser.flush();
     return parser.result();
@@ -210,11 +306,11 @@ async function requestCompletion({ settings, messages, signal, onDelta }) {
   try {
     json = JSON.parse(raw);
   } catch {
-    // fall through to the error below
+    // fall through
   }
   const text = json?.choices?.[0]?.message?.content;
   if (typeof text !== "string") {
-    throw new AIError("The AI platform returned an unexpected response.", {
+    throw new AIError(t(uiLang, "errEmpty"), {
       detail: raw.slice(0, 300),
     });
   }
@@ -222,7 +318,7 @@ async function requestCompletion({ settings, messages, signal, onDelta }) {
   return text;
 }
 
-function createSseParser(onDelta) {
+function createSseParser(onDelta, uiLang) {
   let buffer = "";
   let full = "";
 
@@ -242,7 +338,7 @@ function createSseParser(onDelta) {
       return;
     }
     if (parsed.error) {
-      throw new AIError(parsed.error.message || "The AI platform returned an error.");
+      throw new AIError(parsed.error.message || t(uiLang, "errEmpty"));
     }
     const delta = parsed.choices?.[0]?.delta?.content ?? parsed.choices?.[0]?.text ?? "";
     if (delta) {
@@ -269,17 +365,17 @@ function createSseParser(onDelta) {
     },
     result() {
       if (!full.trim()) {
-        throw new AIError("The AI platform returned an empty answer.");
+        throw new AIError(t(uiLang, "errEmpty"));
       }
       return full;
     },
   };
 }
 
-async function readEventStream(response, onDelta) {
+async function readEventStream(response, onDelta, uiLang) {
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
-  const parser = createSseParser(onDelta);
+  const parser = createSseParser(onDelta, uiLang);
 
   while (true) {
     const { done, value } = await reader.read();

@@ -1,284 +1,152 @@
-# PDF Explainer
+# SlideSOS — 课堂课件应急回答助手
 
-**Read PDFs you don't fully understand.** PDF Explainer replaces the browser's built-in PDF viewer
-with a [PDF.js](https://github.com/mozilla/pdf.js) one that can translate a passage, explain it with
-an LLM, or answer questions about any region of the page — text or figures.
+**上课突然被老师点名？把 PDF / PPTX / PPT 课件拖进浏览器，SlideSOS 结合整份课件上下文与讲稿备注，3 秒给出「可直接照着念」的应急口头回答。**
 
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache--2.0-black.svg)](LICENSE)
-[![Manifest](https://img.shields.io/badge/manifest-v2%20%2F%20v3-black.svg)](#install)
-[![No build step](https://img.shields.io/badge/build-none-black.svg)](#development)
+[![Formats](https://img.shields.io/badge/slides-PDF%20%7C%20PPTX%20%7C%20PPT-black.svg)](#核心功能)
+[![Browsers](https://img.shields.io/badge/Chrome%20%7C%20Edge%20%7C%20Firefox-MV3%20%2F%20MV2-black.svg)](#安装指南推荐-chrome--edge)
+[![Zero Backend](https://img.shields.io/badge/backend-none%20%28100%25%20local%29-black.svg)](#隐私与安全)
+
+> **English Summary:** *SlideSOS* is a zero-backend browser extension (Chrome / Edge / Brave MV3 + Firefox MV2) built for surviving live classroom cold-calls. Drop in any `.pdf`, `.pptx`, or legacy `.ppt` slide deck to get instant **speak-out-loud emergency answers**, advance cold-call question predictions, flowchart/diagram visual region Q&A, full-deck + PPT speaker-notes context injection, and API-key-free shareable teacher prompt presets.
 
 <p align="center">
-  <img src="docs/screenshot-viewer.png" alt="PDF Explainer showing a PDF with the settings button in the toolbar" width="820">
+  <img src="docs/slidesos-ppt-sos.png" alt="SlideSOS 打开 PPTX 流程图课件并在右侧实时生成可照着念的应急口头回答" width="880" />
 </p>
 
-Three actions, three shortcuts:
+---
 
-| | Action | Shortcut | What you get |
+## 为什么做 SlideSOS？
+
+大学课堂上总有老师酷爱随机点名——而且每位老师的提问套路都不一样：
+
+| 课堂高压场景 | SlideSOS 怎么救场 |
+| --- | --- |
+| **突然被点名，脑子一片空白** | 点顶栏红色闪电或按 `Shift + P` **「救急回答本页」**：直接输出 **【先说这句稳住】→【展开 2-3 点】→【老师追问怎么接】**，拿到话筒就能念出口 |
+| **老师爱点名让人当场讲流程图 / 架构图** | 切到 **「图表 · 流程图 / 架构图拆解」** 预设，框选图表或一键抓当前页，按「总述 → 输入与关键节点 → 输出与意义 → 异常追问」口头输出 |
+| **老师爱点名问 PPT 上没写答案的思考题** | 趁老师讲上一页时先点 **「预测点名题」**（搭配 **「留白 · 思考题 / 推导题救场」** 预设），提前扫出本页没写答案的问号与思考题并备好口头话术 |
+| **课件是 `.pptx` 或老式 `.ppt`，不想反复转 PDF** | **纯前端零依赖原生解析 `.pptx` 与旧版 `.ppt`**，连老师藏在 PPT 里的 **讲稿备注（Speaker Notes）** 和 SmartArt 流程图文字都会自动注入 AI 上下文 |
+| **想和室友 / 班级群共享某位老师的提示词** | 在 **设置 → 老师预设** 点 **「复制分享 JSON」** 发群里（**严格剥离你的 API Key 与接口地址**），同学粘贴即可一键导入 |
+
+---
+
+## 核心功能
+
+- **原生支持 PDF / PPTX / PPT 三种课件格式**
+  - **PDF**：基于 [PDF.js](https://github.com/mozilla/pdf.js) 渲染，支持在线 PDF 自动接管与本地拖放。
+  - **PPTX**：纯浏览器本地解压解析（基于原生 `DecompressionStream`），还原页面文字、表格、SmartArt 流程图节点、内嵌高清图片，并自动提取 **老师讲稿备注（Speaker Notes）** 显示在每页下方并注入上下文。
+  - **旧版 PPT（Office 97–2003）**：内置纯 JS OLE2 二进制解析器，兼容提取中文 UTF-16LE / 英文文字与内嵌 PNG/JPEG 图片。
+- **3 秒应急口头回答结构（拒绝长篇大论）**
+  - 内置 4 套面向课堂场景的预设：**通用 · 点名救急回答**、**图表 · 流程图 / 架构图拆解**、**留白 · 思考题 / 推导题救场**、**专业课 · 文献精读**。
+  - 侧栏顶部下拉框一键切换不同老师预设，支持完整增删改与无 Key JSON 分享。
+- **零背快捷键、免强制框选**
+  - **一键救急回答本页**（顶栏 ⚡ 按钮 / PPT 每页卡片顶部的「救急回答」/ 侧栏大按钮 / `Shift + P`）。
+  - **一键预测点名题**（PPT 每页卡片顶部 / 侧栏快捷按钮）。
+  - **划词即出浮条**：在 PDF 或 PPT 中划选任意术语，立刻弹出「翻译 / 救急回答」。
+  - **框选图表 / 局部公式**（`Shift + S`）：在 PDF 和 PPT 上都能直接框选任意局部区域，松手点 **⚡**（或按 `Enter`）立刻出应急回答，或点 **✓** 发进侧栏自己补充老师的问题。
+- **全本上下文自动注入（内存缓存、多轮不重复扣 Token）**
+  - 6 万字内自动注入整份课件全文（含 PPT 讲稿备注），超长课件自动降级为当前页前后 ±5 页；AI 能看懂前几页出现过的缩写与前置机制。
+- **主流国内大模型开箱即用 + 一键测试连接**
+  - 内置 **DeepSeek、智谱 BigModel（`glm-4v-flash` 识图）、阿里百炼（`qwen-vl-max`）、Moonshot Kimi、硅基流动、OpenAI、OpenRouter、本地 Ollama（免 Key）**，支持在设置里直接点 **「测试连接」** 测通并看延迟。
+
+---
+
+## 安装指南（推荐 Chrome / Edge）
+
+### 方式一：Chrome / Edge / Brave（推荐，30 秒搞定，免认证永久可用）
+
+1. 在本仓库的 [Releases 页面](https://github.com/Khan1321B52/SlideSOS/releases) 下载 `slidesos-chromium.zip` 并解压到一个固定文件夹（不要解压后就删掉）。
+2. 地址栏打开扩展管理页：
+   - Chrome：`chrome://extensions`
+   - Edge：`edge://extensions`
+3. 打开右上角（或左侧）的 **「开发者模式 / Developer mode」**。
+4. 点击 **「加载已解压的扩展程序 / Load unpacked」**，选中解压出来的文件夹（里面直接包含 `manifest.json`）。
+5. *(可选)* 点进扩展「详情」，打开 **「允许访问文件网址 / Allow access to file URLs」**，之后把本地 PDF/PPT 直接拖进浏览器新标签页也会自动用 SlideSOS 打开。
+
+### 方式二：Firefox
+
+- **临时加载体验（正式版 Firefox 免签名，重启后需重新加载）**：
+  1. 下载并解压 `slidesos-firefox.zip`。
+  2. 地址栏打开 `about:debugging#/runtime/this-firefox` → 点击 **「临时载入附加组件」** → 选择解压目录里的 `manifest.json`。
+- **永久安装（Firefox Developer Edition / Nightly）**：
+  1. 在 `about:config` 中将 `xpinstall.signatures.required` 设为 `false`。
+  2. 直接把 Release 里的 `slidesos-firefox.xpi` 拖进浏览器窗口确认添加即可。
+
+> **提示**：由于 Firefox 正式版强制要求永久扩展经过 Mozilla 官方签名，普通用户更推荐使用上面的 **Chrome / Edge** 方式，30 秒即可免认证永久安装。
+
+---
+
+## 1 分钟配置 AI 模型
+
+安装后点击浏览器工具栏的 **SlideSOS** 图标 → **「打开本地课件」**（或点右上角齿轮）：
+
+| 推荐平台 | 默认模型 | 看图能力（流程图/PPT截图） | 推荐理由 |
 | --- | --- | --- | --- |
-| 1 | **Translate** | `Shift` (tap and release) | A Google Translate card under the selection |
-| 2 | **AI Explain** | `Shift` + `E` | A sidebar that explains the passage in your language |
-| 3 | **AI Answer** | `Shift` + `S` | The page dims, you drag a rectangle, press ✓, then ask |
+| **智谱 BigModel** | `glm-4v-flash` | 支持原生识图 | 免费/极低价识图，流程图、架构图、公式与 PPT 截图首选 |
+| **阿里百炼 DashScope** | `qwen-vl-max` | 支持原生识图 | 复杂英文图表、公式与大段专业课件识别极准 |
+| **DeepSeek** | `deepseek-chat` | 纯文字（自动回退读文字） | 纯文字概念题、留白思考题与口头话术生成性价比极高 |
+| **硅基流动 SiliconFlow** | `Qwen/Qwen2.5-VL-72B-Instruct` | 支持原生识图 | 一个 Key 切换多种开源视觉与推理模型 |
+| **本地 Ollama** | `qwen2.5vl:7b` | 视本地模型而定 | 无需 API Key，断网/纯本地隐私复习 |
+
+> 填完 API Key 后记得点右侧 **「测试连接」**，看到绿色「连接成功」再点保存。选用纯文本模型时无需关闭识图开关，接口不支持图片时会自动降级为发送提取的页内文本。
+
+---
+
+## 快捷操作一览
+
+| 救场动作 | 页面点击入口 | 默认快捷键 |
+| --- | --- | --- |
+| 打开本地课件（PDF / PPTX / PPT） | 顶栏文件夹图标 / 弹窗大按钮 / 直接拖入窗口 | — |
+| **🚨 一键救急回答本页** | 顶栏红色闪电 / PPT 页头按钮 / 侧栏主按钮 | `Shift + P` |
+| **🎯 提前预测点名题** | PPT 页头按钮 / 侧栏快捷按钮 | — |
+| **✂️ 框选流程图 / 局部题目** | 顶栏裁剪图标 / 侧栏快捷按钮 | `Shift + S` |
+| 划词救急回答 | 划词浮条「救急回答」 | `Shift + E` |
+| 划词翻译 | 划词浮条「翻译」 | 轻按并松开 `Shift` |
+| 切换当前老师预设 | 侧栏顶部下拉框 | — |
+
+> 所有快捷键均可在 **设置 → 快捷键与交互** 自定义。如某个网页 PDF 暂时想用浏览器原生阅读器，在网址后加 `#slidesos=off` 即可。
+
+---
+
+## 分享某位老师的预设到班级群
+
+1. 打开 **设置 → 老师 / 课程预设**，新建或微调预设（例如「计算机网络 · 协议流程图与抓包分析」）。
+2. 点击 **「复制分享 JSON（无 Key）」**，直接粘贴到微信群 / QQ 群。
+3. 同学在自己的 **设置 → 老师 / 课程预设** 点 **「导入 JSON」** 粘贴确认，立刻获得同款救场提示词。
 
 <p align="center">
-  <img src="docs/screenshot-translate.png" alt="Translation card under the selected text" width="460">
-  <img src="docs/screenshot-ai-sidebar.png" alt="AI sidebar explaining the selected passage" width="300">
+  <img src="docs/slidesos-presets.png" alt="SlideSOS 老师预设管理与无 API Key 分享面板" width="760" />
 </p>
 
-<table>
-  <tr>
-    <td><img src="docs/screenshot-settings.png" alt="Settings dialog: languages, AI provider, shortcuts"></td>
-  </tr>
-</table>
+---
+
+## 隐私与安全
+
+- 所有 PDF / PPTX / PPT 的解压、渲染、文本提取与画面裁剪均 **100% 在你本机浏览器内完成**，不经过任何第三方中转服务器。
+- 仅当你主动触发翻译或 AI 救急回答时，对应文字/截图会发往 Google 翻译或 **你自己配置的 AI 接口**。
+- API Key 仅保存在本机 `storage.local`；导出分享预设 JSON 时强制剥离 API Key 与 Base URL。
 
 ---
 
-## Features
+<details>
+<summary>开发者说明：从源码构建与本地调试</summary>
 
-- **Translate anything.** Select text, press a shortcut; the card shows the translation and the
-  detected source language, and has a copy button.
-- **Explain in your language.** The sidebar streams the answer, keeps a conversation, and lets you
-  ask follow-up questions about the same passage.
-- **Ask about pictures.** `Shift` + `S` dims the page; drag a rectangle around a chart, a formula or
-  a paragraph, press ✓, and the cropped pixels (plus whatever text was inside) are sent to the model.
-- **Your provider, your key.** Any OpenAI-compatible endpoint (DeepSeek, OpenAI, OpenRouter,
-  Ollama, vLLM, LM Studio…), with an editable base URL and model name.
-- **Everything is re-bindable.** Click a shortcut chip in Settings and press the combination you want
-  — including a single modifier key.
-- **Monochrome by design.** Black and white in light and dark themes, with the familiar PDF.js
-  toolbar plus one extra settings button.
-- **Local first.** Rendering, selection, cropping and the text layer never leave the machine.
-
----
-
-## Install
-
-The .zip file is now uploaded in [Releases](https://github.com/03acb153-b8e9/pdf-explainer/releases)
-
-### Chromium, Edge, Brave, Vivaldi
+项目零第三方打包依赖（原生 ES Modules），只需 Python 3 即可打出 Chrome/Edge（MV3）与 Firefox（MV2）双端包：
 
 ```bash
-git clone https://github.com/03acb153-b8e9/pdf-explainer.git
-cd pdf-explainer
-python3 tools/build.py --only chromium
+python3 tools/build.py                 # 构建全部产物至 dist/
+python3 -m http.server 8123            # 本地预览 http://127.0.0.1:8123/pdfjs/web/viewer.html?file=
 ```
 
-1. Open `chrome://extensions`.
-2. Turn on **Developer mode**.
-3. **Load unpacked** → pick `dist/chromium`.
+推送 `v*` Git Tag 后会自动触发 `.github/workflows/release.yml` 构建并发布到 GitHub Releases。
 
-You can also drag `dist/pdf-explainer-chromium.zip` onto the `chrome://extensions` page — Chrome
-unpacks it for you. That same zip is what a store upload expects.
-
-### Firefox
-
-```bash
-python3 tools/build.py --only firefox     # optional: the source tree works too
-```
-
-- **Quick loop:** `about:debugging#/runtime/this-firefox` → **Load Temporary Add-on…** → pick
-  `manifest.json` in the repository root (the root manifest is the Firefox one).
-- **Packaged:** load `dist/pdf-explainer-firefox.zip`, or sign it with
-  `web-ext sign --api-key … --api-secret …` and install the resulting `.xpi`.
-- **Unsigned permanent install** on Developer Edition / Nightly: set
-  `xpinstall.signatures.required` to `false` in `about:config`, then install the `.xpi`.
-
-Then open any PDF served over HTTP(S) — it opens in PDF Explainer instead of the native viewer.
-
-> Opening a PDF locally? Enable **Allow access to file URLs** on the extension's details page, then
-> use the toolbar popup to point at the file.
+</details>
 
 ---
 
-## Usage
+## License & 致谢
 
-### Settings
+本项目基于开源项目 [pdf-explainer](https://github.com/NeonAPI/pdf-explainer)（Apache-2.0）进行课堂应急场景二次开发，并扩展了原生 `.pptx` / `.ppt` 客户端解析与阅读器、可分享老师预设及应急口头回答工作流。
 
-Click the gear at the right end of the PDF.js toolbar. You can set:
+Licensed under the [Apache License, Version 2.0](LICENSE). Full attribution details are in [NOTICE](NOTICE).
 
-| Setting | What it does |
-| --- | --- |
-| AI explanation language | The language the assistant answers in |
-| Translation language | Google Translate target language |
-| Platform / API base URL / model / API key | Which LLM to talk to |
-| Read images | Send the cropped region as an image (needs a vision-capable model) |
-| Keyboard shortcuts | Record your own combination for the three actions |
-
-The dialog dims the page behind it, so you never lose your place.
-
-The first time you open a PDF without a key configured, the dialog opens by itself with the
-**API key** field focused — dismiss it and it will not ask again. (It re-appears only if you save a
-key and later clear it.)
-
-Default shortcuts are `Shift` for translation — a lone modifier, triggered on release — plus
-`Shift` + `E` for explain and `Shift` + `S` for answer. Since `Shift` on its own translates, it also
-fires after a shift-click selection; record another combination if you find that too eager.
-
-If a model rejects images, PDF Explainer automatically retries with the text it found inside the
-selection and tells you why — so "Read images" can stay on.
-
-### Toolbar popup
-
-The extension button opens a small popup: open a PDF by URL, jump to Settings, or load the bundled
-sample document.
-
-### Escape hatch
-
-Append `#pdf-explainer=off` to a PDF URL to keep the browser's native viewer for that request.
-
----
-
-## Configuration
-
-PDF Explainer ships **without any credentials**. Opening your first PDF (or pressing an AI
-shortcut) opens Settings on the API key field so you can paste one.
-
-| Field | Default |
-| --- | --- |
-| Platform | DeepSeek |
-| API base URL | `https://api.deepseek.com/v1` |
-| Model | `deepseek-flash` |
-| API key | *(empty)* |
-
-Any OpenAI-compatible API works: point **API base URL** at the server root (it may end in `/v1`) and
-`/chat/completions` is appended automatically. If your account exposes different model names, edit
-the **Model** field — the value is passed through verbatim.
-
-Translation uses the public Google Translate endpoint (`translate.googleapis.com`) and needs no key.
-
-### Privacy and keys
-
-- PDF rendering, text selection and region cropping happen entirely locally.
-- The text you submit goes to `translate.googleapis.com` (translation) or to **your** configured AI
-  endpoint (explain / answer), together with your API key. Nothing else leaves the browser.
-- The key is stored in the browser's extension storage (`storage.local`) in plain text and is only
-  ever sent to the endpoint you configured. Use a scoped or disposable key if that matters to you.
-- Nothing is logged by the extension; no analytics, no telemetry.
-
----
-
-## How it works
-
-```
-background/background.js            Firefox  – blocking webRequest redirect
-background/background.chromium.js   Chromium – observe the response, navigate the tab
-        │
-        ▼
-pdfjs/web/viewer.html               stock PDF.js viewer (4.10.38) + two extra tags
-        │
-        ▼
-ui/pdf-explainer.js                 boot, load the PDF, route the shortcuts
-   ├── settings-panel.js   modal: languages, provider, shortcut recorder
-   ├── shortcuts.js        shortcut model, matching, global hotkey manager
-   ├── translate.js        Google Translate client + popup card
-   ├── sidebar.js          chat panel (streaming answers, markdown)
-   ├── ai.js               OpenAI-compatible client (SSE streaming, vision fallback)
-   ├── capture.js          region capture: crop from PDF.js canvases + text layer
-   ├── storage.js          settings persistence (storage.local / localStorage)
-   ├── compat.js           browser.* vs chrome.* namespace
-   ├── languages.js        language catalogue
-   ├── dom.js              tiny DOM helpers, icons, safe markdown renderer
-   └── ui.css              the whole monochrome design system
-```
-
-### Taking over the PDF
-
-Both background scripts watch top-level responses for `Content-Type: application/pdf` (or an `.pdf`
-URL served as `application/octet-stream`) and take the navigation over. Responses marked
-`Content-Disposition: attachment` are left alone, since those are explicit downloads. The target is
-always `pdfjs/web/viewer.html?file=&url=<encoded>` — the empty `file=` parameter stops the stock
-viewer from loading its bundled demo document, and the UI script then opens the real URL itself
-(direct URL first, `fetch()` fallback for servers that need cookie-based auth).
-
-The browsers force two different mechanisms:
-
-- **Firefox** still allows blocking `webRequest`, so `onHeadersReceived` returns a `redirectUrl`.
-- **Chromium** (MV3) removed blocking `webRequest` for regular extensions, so the service worker
-  observes the headers and calls `tabs.update()` to navigate that tab to the viewer.
-
-### Region capture
-
-Every PDF page is already rendered into a `<canvas>`. Dragging a rectangle copies the overlapping
-canvas pixels into an offscreen canvas (at the page's raster resolution, capped at 1600 px wide) and
-collects the text-layer spans whose centre lies inside the rectangle. The preview inside the marquee
-is produced by the same routine, so what you see is exactly what the model receives.
-
----
-
-## Project layout
-
-```
-manifest.json               Firefox (MV2) manifest
-manifest.chromium.json      Chromium (MV3) manifest
-background/                 the two interceptors
-pdfjs/                      vendored PDF.js 4.10.38 (Apache-2.0)
-ui/                         viewer UI, settings, translate, AI, capture
-popup/                      toolbar popup
-icons/                      SVG (Firefox) and PNG (Chromium) icons
-sample/                     sample.pdf used for manual testing
-tools/                      build.py, make_sample_pdf.py
-docs/                       README screenshots
-```
-
----
-
-## Development
-
-No bundler, no transpiler — the sources are ES modules loaded directly. `tools/build.py` only copies
-files and zips them:
-
-```bash
-python3 tools/build.py                     # both targets
-python3 tools/build.py --only chromium     # one target
-```
-
-```
-dist/firefox/                MV2 build          → dist/pdf-explainer-firefox.zip
-dist/chromium/               MV3 build          → dist/pdf-explainer-chromium.zip
-```
-
-Both packages share everything except the manifest, the background script and the icon format
-(Chrome cannot use SVG icons; `icons/icon-*.png` are rasterised from `icons/icon.svg`).
-
-### Working on the UI without an extension
-
-```bash
-python3 -m http.server 8123
-# http://127.0.0.1:8123/pdfjs/web/viewer.html?file=&url=<pdf-url>
-```
-
-In that mode neither `browser.*` nor `chrome.*` exists, so settings fall back to `localStorage` while
-translation and AI calls keep working (they are plain `fetch()` calls). `?settings=1` opens the
-settings dialog directly.
-
-### Regenerating things
-
-- `python3 tools/make_sample_pdf.py` rebuilds `sample/sample.pdf`.
-- Before publishing to AMO, replace the placeholder Gecko ID
-  (`pdf-explainer@example.org` in `manifest.json`) with one of your own.
-- To update PDF.js: unzip a new `pdfjs-<version>-dist.zip` from the
-  [releases](https://github.com/mozilla/pdf.js/releases), drop the `*.map` files, and re-apply the
-  two `<link>`/`<script>` tags in `pdfjs/web/viewer.html`.
-
-### Known limitations
-
-- PDFs produced by `POST` requests, `blob:` URLs and `file://` files are not intercepted.
-- PDFs inside an `<iframe>`/`<embed>` are taken over in Firefox only; Chromium's service worker
-  navigates the whole tab, which would be wrong for an embedded viewer.
-- On Chromium the hand-off is a second navigation, so the tab can flash briefly. If the very first
-  page after a browser restart is a PDF, the service worker may not have registered yet and the
-  native viewer wins that one time.
-- The bundled PDF.js build is 4.10.38 — the viewer's own features (save, print, find, text layer)
-  work as usual.
-
----
-
-## License
-
-Licensed under the [Apache License, Version 2.0](LICENSE). Attribution details are in
-[NOTICE](NOTICE).
-
-The bundled [PDF.js](https://github.com/mozilla/pdf.js) is distributed under the same license — see
-`pdfjs/LICENSE`.
-
-PDF Explainer is an independent project and is not affiliated with Mozilla.
+The bundled [PDF.js](https://github.com/mozilla/pdf.js) (4.10.38) is distributed under the same license — see `pdfjs/LICENSE`.

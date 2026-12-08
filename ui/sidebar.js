@@ -1,43 +1,160 @@
-/** Right hand side chat panel used by both AI Explain and AI Answer. */
+/**
+ * Right-hand chat sidebar with:
+ * - One-click classroom / teacher preset switcher
+ * - Cached, non-duplicating document context injection
+ * - Zero-typing quick actions (Explain Current Page, Predict Teacher Questions, Capture Region)
+ */
 
 import { copyText, el, icon, renderMarkdown } from "./dom.js";
-import { AIError, buildSystemPrompt, defaultExplainPrompt, streamChat } from "./ai.js";
+import {
+  AIError,
+  buildSystemPrompt,
+  defaultExplainPrompt,
+  defaultPredictPrompt,
+  streamChat,
+} from "./ai.js";
+import { resolveUiLang, t } from "./i18n.js";
+import { getActivePreset, normalizePresets } from "./presets.js";
 
-const COMPOSER_HINTS = {
-  zh: "输入你的问题，按 Enter 发送；留空直接询问「解释所选内容」。",
-  en: "Ask anything about the selection. Press Enter to send, or leave it empty to ask for an explanation.",
-  ja: "選択内容について質問してください。Enter で送信、空欄なら解説を依頼します。",
-  ko: "선택한 내용에 대해 질문하세요. Enter로 전송하며, 비워 두면 설명을 요청합니다.",
-};
+/** WeakMap<PDFDocumentProxy, Map<number, string>> for fast cached page text extraction. */
+const pageTextCache = new WeakMap();
 
-function composerHint(languageCode) {
-  const base = String(languageCode || "en").split("-")[0];
-  return COMPOSER_HINTS[base] || COMPOSER_HINTS.en;
+async function getPageText(doc, pageNum) {
+  let cache = pageTextCache.get(doc);
+  if (!cache) {
+    cache = new Map();
+    pageTextCache.set(doc, cache);
+  }
+  if (cache.has(pageNum)) {
+    return cache.get(pageNum);
+  }
+  try {
+    const page = await doc.getPage(pageNum);
+    const textContent = await page.getTextContent();
+    const text = textContent.items
+      .map((item) => item.str || "")
+      .join(" ")
+      .replace(/\s+/g, " ")
+      .trim();
+    cache.set(pageNum, text);
+    return text;
+  } catch {
+    cache.set(pageNum, "");
+    return "";
+  }
 }
 
-function quoteSummary(quote) {
-  const bits = [];
-  if (quote.image) {
-    bits.push("Image selection");
+async function extractDocumentContext(settings, activePages, pptViewer) {
+  const mode = settings.contextMode || "auto";
+  if (mode === "none") {
+    return { text: "", chars: 0, pages: 0, mode: "none" };
   }
-  if (quote.text) {
-    bits.push("Selected text");
+
+  const isPpt = Boolean(pptViewer?.isOpen());
+  const doc = isPpt ? null : window.PDFViewerApplication?.pdfDocument;
+  const totalPages = isPpt ? pptViewer.getPageCount() : doc?.numPages || 0;
+  if (!totalPages) {
+    return { text: "", chars: 0, pages: 0, mode: "none" };
+  }
+
+  const centerPage = activePages?.length
+    ? activePages[0]
+    : isPpt
+      ? pptViewer.getCurrentPage()
+      : Number(window.PDFViewerApplication?.page) || 1;
+
+  const readOnePage = async (pageNum) =>
+    isPpt ? pptViewer.getPageText(pageNum) : getPageText(doc, pageNum);
+
+  const extractPages = async (pages, limit) => {
+    let text = "";
+    let chars = 0;
+    let nonEmptyPages = 0;
+    for (const pageNum of pages) {
+      const pageText = await readOnePage(pageNum);
+      if (pageText) {
+        const label = isPpt ? `Slide ${pageNum}` : `Page ${pageNum}`;
+        text += `\n\n--- ${label} ---\n${pageText}`;
+        chars += pageText.length;
+        nonEmptyPages += 1;
+      }
+      if (limit && chars > limit) {
+        return null;
+      }
+    }
+    return { text: text.trim(), chars, pages: nonEmptyPages };
+  };
+
+  if (mode === "auto") {
+    const allPages = [];
+    for (let i = 1; i <= totalPages; i += 1) {
+      allPages.push(i);
+    }
+    const full = await extractPages(allPages, 60000);
+    if (full) {
+      return { ...full, mode: "auto" };
+    }
+  }
+
+  const nearbyPages = [];
+  const start = Math.max(1, centerPage - 5);
+  const end = Math.min(totalPages, centerPage + 5);
+  for (let i = start; i <= end; i += 1) {
+    nearbyPages.push(i);
+  }
+  const nearby = await extractPages(nearbyPages, 0);
+  return { ...nearby, mode: "nearby" };
+}
+
+function quoteSummary(quote, uiLang) {
+  const bits = [];
+  if (quote.isFullPage) {
+    bits.push(t(uiLang, "sbQuotePageImage"));
+  } else if (quote.image) {
+    bits.push(t(uiLang, "sbQuoteImage"));
+  }
+  if (quote.text && !quote.isFullPage) {
+    bits.push(t(uiLang, "sbQuoteText"));
   }
   if (quote.pages?.length) {
-    bits.push(quote.pages.length === 1 ? `Page ${quote.pages[0]}` : `Pages ${quote.pages.join(", ")}`);
+    bits.push(
+      quote.pages.length === 1
+        ? t(uiLang, "sbQuotePage", { page: quote.pages[0] })
+        : t(uiLang, "sbQuotePages", { pages: quote.pages.join(", ") }),
+    );
   }
   return bits.join(" · ");
 }
 
 export class ChatSidebar {
-  constructor({ getSettings }) {
+  constructor({
+    getSettings,
+    getPptViewer,
+    onSelectPreset,
+    onOpenPresets,
+    onExplainPage,
+    onPredictPage,
+    onStartCapture,
+  }) {
     this.getSettings = getSettings;
-    this.messages = [];
+    this.getPptViewer = getPptViewer;
+    this.onSelectPreset = onSelectPreset;
+    this.onOpenPresets = onOpenPresets;
+    this.onExplainPage = onExplainPage;
+    this.onPredictPage = onPredictPage;
+    this.onStartCapture = onStartCapture;
+
+    /** Stores ONLY user/assistant conversation turns; system prompt + context are assembled per request. */
+    this.conversation = [];
     this.pendingQuote = null;
+    this.lastActivePages = [];
     this.streaming = false;
     this.abortController = null;
     this.mounted = false;
-    this.scrollQueued = false;
+  }
+
+  uiLang() {
+    return resolveUiLang(this.getSettings()?.uiLanguage);
   }
 
   mount() {
@@ -48,19 +165,77 @@ export class ChatSidebar {
 
     this.closeButton = el(
       "button",
-      { class: "pe-icon-btn", title: "Close (Esc)", type: "button", onclick: () => this.close() },
+      { class: "pe-icon-btn", type: "button", onclick: () => this.close() },
       [icon("close", { size: 16 })],
     );
+    this.clearButton = el(
+      "button",
+      { class: "pe-icon-btn", type: "button", onclick: () => this.reset() },
+      [icon("trash", { size: 15 })],
+    );
+    this.managePresetsButton = el(
+      "button",
+      {
+        class: "pe-icon-btn pe-preset-edit-btn",
+        type: "button",
+        onclick: () => this.onOpenPresets?.(),
+      },
+      [icon("sliders", { size: 14 })],
+    );
 
-    this.subtitle = el("div", { class: "pe-sidebar-subtitle", text: "AI assistant" });
+    this.subtitle = el("div", { class: "pe-sidebar-subtitle", text: "AI" });
+    this.contextBadge = el("span", { class: "pe-context-badge" });
+
+    this.presetSelect = el("select", { class: "pe-preset-select" });
+    this.presetSelect.addEventListener("change", () => {
+      this.onSelectPreset?.(this.presetSelect.value);
+    });
+    this.presetLabelEl = el("span", { class: "pe-preset-label" });
+
+    this.presetBar = el("div", { class: "pe-preset-bar" }, [
+      this.presetLabelEl,
+      this.presetSelect,
+      this.managePresetsButton,
+    ]);
+
+    this.quickExplainBtn = el(
+      "button",
+      {
+        class: "pe-quick-chip pe-quick-chip-sos",
+        type: "button",
+        onclick: () => this.onExplainPage?.(),
+      },
+      [icon("bolt", { size: 13 }), el("span", { class: "pe-quick-label" })],
+    );
+    this.quickPredictBtn = el(
+      "button",
+      {
+        class: "pe-quick-chip",
+        type: "button",
+        onclick: () => this.onPredictPage?.(),
+      },
+      [icon("target", { size: 13 }), el("span", { class: "pe-quick-label" })],
+    );
+    this.quickCaptureBtn = el(
+      "button",
+      {
+        class: "pe-quick-chip",
+        type: "button",
+        onclick: () => this.onStartCapture?.(),
+      },
+      [icon("crop", { size: 13 }), el("span", { class: "pe-quick-label" })],
+    );
+    this.quickBar = el("div", { class: "pe-quick-bar" }, [
+      this.quickExplainBtn,
+      this.quickPredictBtn,
+      this.quickCaptureBtn,
+    ]);
 
     this.messagesEl = el("div", { class: "pe-messages" });
 
     this.textarea = el("textarea", {
       class: "pe-composer-input",
       rows: "1",
-      placeholder: "Ask more…",
-      "aria-label": "Ask the AI assistant",
     });
     this.textarea.addEventListener("input", () => this.autoResize());
     this.textarea.addEventListener("keydown", (event) => {
@@ -72,26 +247,29 @@ export class ChatSidebar {
 
     this.sendButton = el(
       "button",
-      { class: "pe-send-btn", title: "Send (Enter)", type: "button", onclick: () => this.onSendClick() },
+      { class: "pe-send-btn", type: "button", onclick: () => this.onSendClick() },
       [icon("arrowUp", { size: 16 })],
     );
+    this.composerHintEl = el("div", { class: "pe-composer-hint" });
 
     this.composer = el("div", { class: "pe-composer" }, [
+      this.quickBar,
       el("div", { class: "pe-composer-box" }, [this.textarea, this.sendButton]),
-      el("div", { class: "pe-composer-hint" }),
+      this.composerHintEl,
     ]);
 
-    this.aside = el("aside", { class: "pe-sidebar", "aria-label": "PDF Explainer assistant" }, [
+    this.aside = el("aside", { class: "pe-sidebar", "aria-label": "SlideSOS assistant" }, [
       el("header", { class: "pe-sidebar-header" }, [
         el("div", { class: "pe-sidebar-heading" }, [
           el("span", { class: "pe-status-dot" }),
           el("div", { class: "pe-sidebar-titles" }, [
-            el("div", { class: "pe-sidebar-title", text: "PDF Explainer" }),
-            this.subtitle,
+            el("div", { class: "pe-sidebar-title", text: "SlideSOS" }),
+            el("div", { class: "pe-sidebar-meta-line" }, [this.subtitle, this.contextBadge]),
           ]),
         ]),
-        this.closeButton,
+        el("div", { class: "pe-sidebar-actions" }, [this.clearButton, this.closeButton]),
       ]),
+      this.presetBar,
       this.messagesEl,
       this.composer,
     ]);
@@ -104,6 +282,74 @@ export class ChatSidebar {
     });
 
     document.body.append(this.aside);
+    this.syncChrome();
+    this.renderEmptyState();
+  }
+
+  syncChrome() {
+    if (!this.mounted) {
+      return;
+    }
+    const settings = this.getSettings();
+    const lang = this.uiLang();
+    const presets = normalizePresets(settings.presets);
+    const active = getActivePreset(settings);
+
+    this.subtitle.textContent = settings.aiModel || "AI";
+    this.presetLabelEl.textContent = t(lang, "sbPresetLabel");
+    this.managePresetsButton.title = t(lang, "sbManagePresets");
+    this.clearButton.title = t(lang, "sbClear");
+    this.closeButton.title = t(lang, "sbClose");
+    this.textarea.placeholder = t(lang, "sbComposerPlaceholder");
+    this.composerHintEl.textContent = t(lang, "sbComposerHint");
+
+    this.quickExplainBtn.querySelector(".pe-quick-label").textContent = t(lang, "sbQuickExplainPage");
+    this.quickPredictBtn.querySelector(".pe-quick-label").textContent = t(lang, "sbQuickPredict");
+    this.quickCaptureBtn.querySelector(".pe-quick-label").textContent = t(lang, "sbQuickCapture");
+
+    this.presetSelect.replaceChildren(
+      ...presets.map((preset) =>
+        el("option", { value: preset.id, selected: preset.id === active.id }, [preset.name]),
+      ),
+    );
+
+    // Update context badge text based on current setting (PDF or PPT).
+    const pptViewer = this.getPptViewer?.();
+    const totalPages = pptViewer?.isOpen()
+      ? pptViewer.getPageCount()
+      : window.PDFViewerApplication?.pdfDocument?.numPages || 0;
+    if (settings.contextMode === "none") {
+      this.contextBadge.textContent = t(lang, "sbContextNone");
+    } else if (settings.contextMode === "nearby") {
+      this.contextBadge.textContent = t(lang, "sbContextNearby");
+    } else if (totalPages > 0) {
+      this.contextBadge.textContent = t(lang, "sbContextAuto", { pages: totalPages });
+    } else {
+      this.contextBadge.textContent = "";
+    }
+
+    if (this.conversation.length === 0 && !this.pendingQuote) {
+      this.renderEmptyState();
+    }
+    this.updateSendButton();
+  }
+
+  renderEmptyState() {
+    if (!this.mounted) {
+      return;
+    }
+    const lang = this.uiLang();
+    const active = getActivePreset(this.getSettings());
+    this.messagesEl.replaceChildren(
+      el("div", { class: "pe-empty-state" }, [
+        el("div", { class: "pe-empty-icon" }, [icon("sparkle", { size: 22 })]),
+        el("div", { class: "pe-empty-title", text: t(lang, "sbEmptyTitle") }),
+        el("p", {
+          class: "pe-empty-desc",
+          text: t(lang, "sbEmptyDesc", { preset: active.name }),
+        }),
+      ]),
+    );
   }
 
   onSendClick() {
@@ -121,9 +367,7 @@ export class ChatSidebar {
 
   open() {
     this.mount();
-    const settings = this.getSettings();
-    this.subtitle.textContent = settings.aiModel || "AI assistant";
-    this.composer.querySelector(".pe-composer-hint").textContent = composerHint(settings.aiLanguage);
+    this.syncChrome();
     this.aside.classList.add("pe-open");
     document.documentElement.classList.add("pe-sidebar-open");
   }
@@ -143,20 +387,23 @@ export class ChatSidebar {
     return Boolean(this.mounted && this.aside.classList.contains("pe-open"));
   }
 
-  /** Clears the conversation, keeping the panel open. */
+  /** Clears the conversation, optionally priming a fresh quote card. */
   reset({ quote = null } = {}) {
     this.mount();
     this.abortController?.abort();
     this.abortController = null;
     this.streaming = false;
-    this.messages = [{ role: "system", content: buildSystemPrompt(this.getSettings()) }];
+    this.conversation = [];
     this.pendingQuote = quote;
+    this.lastActivePages = quote?.pages || [];
     this.messagesEl.replaceChildren();
 
     if (quote) {
       this.messagesEl.append(this.renderQuote(quote));
+    } else {
+      this.renderEmptyState();
     }
-    this.updateSendButton();
+    this.syncChrome();
     this.textarea.value = "";
     this.autoResize();
     this.textarea.focus();
@@ -164,15 +411,16 @@ export class ChatSidebar {
   }
 
   renderQuote(quote) {
+    const lang = this.uiLang();
     const parts = [
-      el("div", { class: "pe-quote-meta", text: quoteSummary(quote) }),
+      el("div", { class: "pe-quote-meta", text: quoteSummary(quote, lang) }),
     ];
     if (quote.image) {
       parts.push(
         el("img", {
           class: "pe-quote-image",
           src: quote.image,
-          alt: "Selected region of the PDF",
+          alt: "Selected PDF region",
         }),
       );
     }
@@ -188,6 +436,7 @@ export class ChatSidebar {
   }
 
   appendUserBubble(text) {
+    this.messagesEl.querySelector(".pe-empty-state")?.remove();
     this.messagesEl.append(
       el("div", { class: "pe-msg pe-msg-user" }, [
         el("div", { class: "pe-bubble", text }),
@@ -197,22 +446,28 @@ export class ChatSidebar {
   }
 
   appendAssistantBubble() {
+    const lang = this.uiLang();
+    const settings = this.getSettings();
+    const preset = getActivePreset(settings);
     const body = el("div", { class: "pe-bubble pe-markdown" });
-    const author = el("div", { class: "pe-author", text: this.getSettings().aiModel || "AI" });
+    const author = el("div", {
+      class: "pe-author",
+      text: `${preset.badge} · ${settings.aiModel || "AI"}`,
+    });
 
     const copyButton = el(
       "button",
       {
         class: "pe-copy-btn",
         type: "button",
-        title: "Copy answer",
+        title: t(lang, "sbCopy"),
         onclick: async () => {
           const copied = await copyText(body.textContent || "");
           copyButton.replaceChildren(icon(copied ? "check" : "copy", { size: 13 }));
-          copyButton.title = copied ? "Copied" : "Copy answer";
+          copyButton.title = copied ? t(lang, "sbCopied") : t(lang, "sbCopy");
           setTimeout(() => {
             copyButton.replaceChildren(icon("copy", { size: 13 }));
-            copyButton.title = "Copy answer";
+            copyButton.title = t(lang, "sbCopy");
           }, 1400);
         },
       },
@@ -226,47 +481,66 @@ export class ChatSidebar {
     return { wrapper, body, author };
   }
 
-  /** Builds the OpenAI style content for the first question of a selection. */
-  buildUserContent(quote, question) {
+  /** Builds OpenAI-style content for a user turn with optional slide quote/image/notes. */
+  buildUserContent(quote, question, includeVision) {
     const parts = [];
     const textPieces = [];
+    if (quote?.isFullPage && quote?.pages?.length) {
+      const kind = quote.isPpt ? "PowerPoint Slide" : "PDF Slide";
+      textPieces.push(`Current ${kind} (Page ${quote.pages[0]}):`);
+    }
     if (quote?.text) {
-      textPieces.push(`PDF selection:\n"""\n${quote.text}\n"""`);
+      const label = quote.isFullPage ? "Slide text" : "Selected slide passage";
+      textPieces.push(`${label}:\n"""\n${quote.text.slice(0, 6000)}\n"""`);
     } else if (quote?.image) {
-      textPieces.push("The user selected the attached region of a PDF page.");
+      textPieces.push("The user attached a screenshot from the current classroom slide.");
+    }
+    if (quote?.notes && !String(quote.text || "").includes(quote.notes)) {
+      textPieces.push(`Teacher speaker notes for this slide:\n"""\n${quote.notes.slice(0, 2000)}\n"""`);
     }
     textPieces.push(question);
     parts.push({ type: "text", text: textPieces.join("\n\n") });
 
-    if (quote?.image) {
+    if (quote?.image && includeVision) {
       parts.push({ type: "image_url", image_url: { url: quote.image } });
     }
     return parts.length === 1 ? parts[0].text : parts;
   }
 
-  async send(rawText) {
+  async send(rawText, { mode = "explain" } = {}) {
     if (this.streaming) {
       return;
     }
-    const question = String(rawText || "").trim() || defaultExplainPrompt(this.getSettings().aiLanguage);
-
-    if (this.messages.length === 0) {
-      this.messages = [{ role: "system", content: buildSystemPrompt(this.getSettings()) }];
-    }
+    const settings = this.getSettings();
+    const preset = getActivePreset(settings);
+    const trimmed = String(rawText || "").trim();
+    const question =
+      trimmed ||
+      (mode === "predict"
+        ? defaultPredictPrompt(settings, preset)
+        : defaultExplainPrompt(settings, preset));
 
     const quote = this.pendingQuote;
     this.pendingQuote = null;
+    if (quote?.pages?.length) {
+      this.lastActivePages = quote.pages;
+    }
 
-    this.messages.push({ role: "user", content: this.buildUserContent(quote, question) });
+    const userContent = this.buildUserContent(quote, question, settings.aiVision !== false);
+    this.conversation.push({ role: "user", content: userContent });
     this.appendUserBubble(question);
 
     this.textarea.value = "";
     this.autoResize();
 
-    await this.runCompletion();
+    await this.runCompletion(quote?.pages || this.lastActivePages);
   }
 
-  async runCompletion() {
+  async runCompletion(activePages) {
+    const settings = this.getSettings();
+    const preset = getActivePreset(settings);
+    const lang = this.uiLang();
+
     const { wrapper, body } = this.appendAssistantBubble();
     const controller = new AbortController();
     this.abortController = controller;
@@ -274,6 +548,30 @@ export class ChatSidebar {
     this.updateSendButton();
     body.classList.add("pe-streaming");
     body.append(el("div", { class: "pe-typing" }, [el("i"), el("i"), el("i")]));
+
+    // Build fresh system message per request — never mutates or duplicates across follow-ups!
+    let systemContent = buildSystemPrompt(settings, preset);
+    const pptViewer = this.getPptViewer?.();
+    const hasDoc = Boolean(pptViewer?.isOpen() || window.PDFViewerApplication?.pdfDocument);
+    try {
+      const ctxResult = await extractDocumentContext(settings, activePages, pptViewer);
+      if (ctxResult && ctxResult.chars > 0) {
+        systemContent += `\n\n--- Courseware Context (${ctxResult.mode}, ${ctxResult.pages} slides, ${ctxResult.chars} chars) ---\n${ctxResult.text}`;
+        this.contextBadge.textContent =
+          ctxResult.mode === "nearby"
+            ? t(lang, "sbContextNearby")
+            : t(lang, "sbContextAuto", { pages: ctxResult.pages });
+      } else if (settings.contextMode !== "none" && hasDoc) {
+        this.contextBadge.textContent = t(lang, "sbContextEmpty");
+      }
+    } catch (error) {
+      console.warn("[SlideSOS] Context extraction failed", error);
+    }
+
+    const requestMessages = [
+      { role: "system", content: systemContent },
+      ...this.conversation,
+    ];
 
     let answer = "";
     let frame = 0;
@@ -286,8 +584,8 @@ export class ChatSidebar {
 
     try {
       const result = await streamChat({
-        settings: this.getSettings(),
-        messages: this.messages,
+        settings,
+        messages: requestMessages,
         signal: controller.signal,
         onDelta: (chunk) => {
           if (!answer) {
@@ -307,7 +605,7 @@ export class ChatSidebar {
       }
       body.classList.remove("pe-streaming");
       body.innerHTML = renderMarkdown(answer);
-      this.messages.push({ role: "assistant", content: answer });
+      this.conversation.push({ role: "assistant", content: answer });
     } catch (error) {
       if (frame) {
         cancelAnimationFrame(frame);
@@ -315,16 +613,17 @@ export class ChatSidebar {
       }
       body.classList.remove("pe-streaming");
       if (error?.name === "AbortError") {
-        body.innerHTML = answer ? renderMarkdown(answer) : "";
         if (answer) {
-          this.messages.push({ role: "assistant", content: answer });
+          body.innerHTML = renderMarkdown(answer);
+          this.conversation.push({ role: "assistant", content: answer });
+        } else {
+          wrapper.remove();
         }
-        wrapper.remove();
       } else {
         const message =
           error instanceof AIError
             ? error.message
-            : `Something went wrong: ${error?.message || error}`;
+            : `Error: ${error?.message || error}`;
         body.innerHTML = "";
         body.append(el("div", { class: "pe-error", text: message }));
       }
@@ -340,8 +639,9 @@ export class ChatSidebar {
     if (!this.sendButton) {
       return;
     }
+    const lang = this.uiLang();
     this.sendButton.replaceChildren(icon(this.streaming ? "stop" : "arrowUp", { size: 16 }));
-    this.sendButton.title = this.streaming ? "Stop" : "Send (Enter)";
+    this.sendButton.title = this.streaming ? t(lang, "sbStop") : t(lang, "sbSend");
     this.sendButton.classList.toggle("pe-stopping", this.streaming);
     this.textarea.disabled = this.streaming;
   }
@@ -350,11 +650,11 @@ export class ChatSidebar {
     if (!this.mounted) {
       return;
     }
-    const el = this.messagesEl;
-    const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 160;
+    const container = this.messagesEl;
+    const nearBottom = container.scrollHeight - container.scrollTop - container.clientHeight < 160;
     if (force || nearBottom) {
       requestAnimationFrame(() => {
-        el.scrollTop = el.scrollHeight;
+        container.scrollTop = container.scrollHeight;
       });
     }
   }

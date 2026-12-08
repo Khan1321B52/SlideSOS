@@ -64,7 +64,7 @@ function onHeadersReceived(details) {
   if (!/^https?:/i.test(details.url)) {
     return;
   }
-  if (details.url.includes("pdf-explainer=off")) {
+  if (details.url.includes("slidesos=off") || details.url.includes("pdf-explainer=off")) {
     return;
   }
   if (!isInlinePdf(details)) {
@@ -77,9 +77,9 @@ function onHeadersReceived(details) {
   }
   recentHandoffs.set(details.tabId, { url: details.url, at: Date.now() });
 
-  console.debug("[PDF Explainer] handing over", details.url);
+  console.debug("[SlideSOS] handing over", details.url);
   chrome.tabs.update(details.tabId, { url: buildViewerUrl(details.url) }).catch((error) => {
-    console.warn("[PDF Explainer] could not open the viewer", error);
+    console.warn("[SlideSOS] could not open the viewer", error);
     recentHandoffs.delete(details.tabId);
   });
 }
@@ -93,8 +93,36 @@ chrome.tabs.onRemoved.addListener((tabId) => {
   recentHandoffs.delete(tabId);
 });
 
-// A fresh navigation in a tab clears the guard, so reopening the same PDF works.
-chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
+function isLocalPdfUrl(url) {
+  if (!url || !/^file:\/\//i.test(url)) {
+    return false;
+  }
+  if (url.includes("slidesos=off") || url.includes("pdf-explainer=off")) {
+    return false;
+  }
+  const clean = url.split("#")[0].split("?")[0];
+  return /\.(pdf|pptx|ppt)$/i.test(clean);
+}
+
+// Clear guard on fresh navigations, and auto-handoff local `file://*.pdf|pptx|ppt` tabs
+// when the user has enabled "Allow access to file URLs" for the extension.
+chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+  const candidateUrl = changeInfo.url || (changeInfo.status === "loading" ? tab?.url : "");
+
+  if (isLocalPdfUrl(candidateUrl)) {
+    const previous = recentHandoffs.get(tabId);
+    if (previous && previous.url === candidateUrl && Date.now() - previous.at < 4000) {
+      return;
+    }
+    recentHandoffs.set(tabId, { url: candidateUrl, at: Date.now() });
+    console.debug("[SlideSOS] handing over local slide file", candidateUrl);
+    chrome.tabs.update(tabId, { url: buildViewerUrl(candidateUrl) }).catch((error) => {
+      console.warn("[SlideSOS] could not open local slide file in viewer", error);
+      recentHandoffs.delete(tabId);
+    });
+    return;
+  }
+
   if (changeInfo.status === "loading") {
     recentHandoffs.delete(tabId);
   }

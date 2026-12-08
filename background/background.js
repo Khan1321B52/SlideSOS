@@ -70,8 +70,8 @@ function onHeadersReceived(details) {
   if (!/^https?:/i.test(details.url)) {
     return {};
   }
-  // Escape hatch: append #pdf-explainer=off to a URL to keep the native viewer.
-  if (details.url.includes("pdf-explainer=off")) {
+  // Escape hatch: append #slidesos=off (or legacy #pdf-explainer=off) to keep native viewer.
+  if (details.url.includes("slidesos=off") || details.url.includes("pdf-explainer=off")) {
     return {};
   }
   if (details.url.startsWith(browser.runtime.getURL(""))) {
@@ -81,7 +81,7 @@ function onHeadersReceived(details) {
     return {};
   }
 
-  console.debug("[PDF Explainer] handing over", details.url);
+  console.debug("[SlideSOS] handing over", details.url);
   return { redirectUrl: buildViewerUrl(details.url) };
 }
 

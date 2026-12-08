@@ -56,6 +56,34 @@ const ICON_PATHS = {
     '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/>',
     '<path d="M14 3v5h5"/>',
   ],
+  folder: [
+    '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+  ],
+  crop: [
+    '<path d="M6 2v14a2 2 0 0 0 2 2h14"/>',
+    '<path d="M18 22V8a2 2 0 0 0-2-2H2"/>',
+  ],
+  bolt: ['<path d="M13 2 4 14h7l-1 8 10-12h-7z"/>'],
+  target: [
+    '<circle cx="12" cy="12" r="8"/>',
+    '<circle cx="12" cy="12" r="4"/>',
+    '<circle cx="12" cy="12" r="1"/>',
+  ],
+  sidebar: [
+    '<rect x="3" y="4" width="18" height="16" rx="2"/>',
+    '<path d="M15 4v16"/>',
+  ],
+  trash: [
+    '<path d="M4 7h16"/>',
+    '<path d="M10 11v6"/><path d="M14 11v6"/>',
+    '<path d="M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12"/>',
+    '<path d="M9 7V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v3"/>',
+  ],
+  sliders: [
+    '<path d="M4 6h16"/><circle cx="9" cy="6" r="2"/>',
+    '<path d="M4 12h16"/><circle cx="15" cy="12" r="2"/>',
+    '<path d="M4 18h16"/><circle cx="10" cy="18" r="2"/>',
+  ],
 };
 
 export function icon(name, { size = 18, className = "pe-icon" } = {}) {
@@ -118,10 +146,19 @@ export function escapeHtml(value) {
     .replace(/"/g, "&quot;");
 }
 
-/** Extremely small, safe markdown renderer (no raw HTML passes through). */
+function parseTableRow(line) {
+  return line
+    .trim()
+    .replace(/^\|/, "")
+    .replace(/\|$/, "")
+    .split("|")
+    .map((cell) => inline(cell.trim()));
+}
+
+/** Small, safe markdown renderer (no raw HTML passes through). */
 export function renderMarkdown(source) {
   const blocks = [];
-  let text = escapeHtml(source).replace(/```(\w*)\n?([\s\S]*?)```/g, (_m, lang, code) => {
+  const text = escapeHtml(source).replace(/```(\w*)\n?([\s\S]*?)```/g, (_m, _lang, code) => {
     const index = blocks.push(`<pre class="pe-code"><code>${code.replace(/\n$/, "")}</code></pre>`) - 1;
     return `\u0000BLOCK${index}\u0000`;
   });
@@ -137,13 +174,42 @@ export function renderMarkdown(source) {
     }
   };
 
-  for (const rawLine of lines) {
-    const line = rawLine.replace(/^(\u0000BLOCK\d+\u0000)$/, "$1");
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
     if (/^\u0000BLOCK\d+\u0000$/.test(line.trim())) {
       closeList();
       out.push(line.trim());
       continue;
     }
+
+    // Markdown table: header row + separator row (e.g. | --- | --- |)
+    if (
+      line.includes("|") &&
+      i + 1 < lines.length &&
+      /^\s*\|?(\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?\s*$/.test(lines[i + 1])
+    ) {
+      closeList();
+      const headers = parseTableRow(line);
+      const rows = [];
+      i += 1; // skip separator
+      while (i + 1 < lines.length && lines[i + 1].includes("|") && lines[i + 1].trim() !== "") {
+        i += 1;
+        rows.push(parseTableRow(lines[i]));
+      }
+      const thead = `<thead><tr>${headers.map((h) => `<th>${h}</th>`).join("")}</tr></thead>`;
+      const tbody = rows.length
+        ? `<tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join("")}</tr>`).join("")}</tbody>`
+        : "";
+      out.push(`<div class="pe-table-wrap"><table class="pe-table">${thead}${tbody}</table></div>`);
+      continue;
+    }
+
+    if (/^\s*([-*_])\1{2,}\s*$/.test(line)) {
+      closeList();
+      out.push("<hr>");
+      continue;
+    }
+
     const heading = /^(#{1,4})\s+(.*)$/.exec(line);
     if (heading) {
       closeList();
