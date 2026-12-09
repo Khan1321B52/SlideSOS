@@ -5,6 +5,8 @@
  * - Zero-typing quick actions (Explain Current Page, Predict Teacher Questions, Capture Region)
  */
 
+import { getConvertedNotes } from "./capture.js";
+import { parseSources, sourceInstructions } from "./citations.js";
 import { copyText, el, icon, renderMarkdown } from "./dom.js";
 import {
   AIError,
@@ -63,13 +65,18 @@ async function extractDocumentContext(settings, activePages, pptViewer) {
       ? pptViewer.getCurrentPage()
       : Number(window.PDFViewerApplication?.page) || 1;
 
-  const readOnePage = async (pageNum) =>
-    isPpt ? pptViewer.getPageText(pageNum) : getPageText(doc, pageNum);
+  const readOnePage = async (pageNum) => {
+    if (isPpt) return pptViewer.getPageText(pageNum);
+    const text = await getPageText(doc, pageNum);
+    const notes = getConvertedNotes(doc, pageNum);
+    return notes ? `${text}\n\n[Teacher Speaker Notes]\n${notes}`.trim() : text;
+  };
 
   const extractPages = async (pages, limit) => {
     let text = "";
     let chars = 0;
     let nonEmptyPages = 0;
+    const sources = new Map();
     for (const pageNum of pages) {
       const pageText = await readOnePage(pageNum);
       if (pageText) {
@@ -77,12 +84,13 @@ async function extractDocumentContext(settings, activePages, pptViewer) {
         text += `\n\n--- ${label} ---\n${pageText}`;
         chars += pageText.length;
         nonEmptyPages += 1;
+        sources.set(pageNum, [pageText]);
       }
       if (limit && chars > limit) {
         return null;
       }
     }
-    return { text: text.trim(), chars, pages: nonEmptyPages };
+    return { text: text.trim(), chars, pages: nonEmptyPages, sources };
   };
 
   if (mode === "auto") {
@@ -407,7 +415,6 @@ export class ChatSidebar {
     this.textarea.value = "";
     this.autoResize();
     this.textarea.focus();
-    this.scrollToEnd(true);
   }
 
   renderQuote(quote) {
@@ -432,7 +439,6 @@ export class ChatSidebar {
 
   appendNotice(text) {
     this.messagesEl.append(el("div", { class: "pe-notice", text }));
-    this.scrollToEnd();
   }
 
   appendUserBubble(text) {
@@ -442,7 +448,6 @@ export class ChatSidebar {
         el("div", { class: "pe-bubble", text }),
       ]),
     );
-    this.scrollToEnd();
   }
 
   appendAssistantBubble() {
@@ -477,7 +482,6 @@ export class ChatSidebar {
     const head = el("div", { class: "pe-msg-head" }, [author, copyButton]);
     const wrapper = el("div", { class: "pe-msg pe-msg-ai" }, [head, body]);
     this.messagesEl.append(wrapper);
-    this.scrollToEnd();
     return { wrapper, body, author };
   }
 
@@ -490,7 +494,8 @@ export class ChatSidebar {
       textPieces.push(`Current ${kind} (Page ${quote.pages[0]}):`);
     }
     if (quote?.text) {
-      const label = quote.isFullPage ? "Slide text" : "Selected slide passage";
+      const label = quote.isFullPage ? "Slide text" : quote.pages?.length === 1
+        ? `Selected passage (Page ${quote.pages[0]})` : "Selected slide passage";
       textPieces.push(`${label}:\n"""\n${quote.text.slice(0, 6000)}\n"""`);
     } else if (quote?.image) {
       textPieces.push("The user attached a screenshot from the current classroom slide.");
@@ -533,10 +538,10 @@ export class ChatSidebar {
     this.textarea.value = "";
     this.autoResize();
 
-    await this.runCompletion(quote?.pages || this.lastActivePages);
+    await this.runCompletion(quote?.pages || this.lastActivePages, quote);
   }
 
-  async runCompletion(activePages) {
+  async runCompletion(activePages, quote) {
     const settings = this.getSettings();
     const preset = getActivePreset(settings);
     const lang = this.uiLang();
@@ -552,10 +557,23 @@ export class ChatSidebar {
     // Build fresh system message per request — never mutates or duplicates across follow-ups!
     let systemContent = buildSystemPrompt(settings, preset);
     const pptViewer = this.getPptViewer?.();
-    const hasDoc = Boolean(pptViewer?.isOpen() || window.PDFViewerApplication?.pdfDocument);
+    const app = window.PDFViewerApplication;
+    const deck = pptViewer?.isOpen() ? pptViewer.getDeck() : null;
+    const pdf = deck ? null : app?.pdfDocument;
+    const hasDoc = Boolean(deck || pdf);
+    const sources = new Map();
+    if (hasDoc) systemContent += "\n\n" + sourceInstructions;
+    const page = quote?.pages?.[0];
+    if (hasDoc && quote?.pages?.length === 1 && Number.isInteger(page) && page >= 1 &&
+        page <= (deck ? pptViewer.getPageCount() : pdf.numPages)) {
+      sources.set(page, [quote.text?.slice(0, 6000), quote.notes?.slice(0, 2000)].filter(Boolean));
+    }
     try {
       const ctxResult = await extractDocumentContext(settings, activePages, pptViewer);
       if (ctxResult && ctxResult.chars > 0) {
+        for (const [number, passages] of ctxResult.sources) {
+          sources.set(number, [...(sources.get(number) || []), ...passages]);
+        }
         systemContent += `\n\n--- Courseware Context (${ctxResult.mode}, ${ctxResult.pages} slides, ${ctxResult.chars} chars) ---\n${ctxResult.text}`;
         this.contextBadge.textContent =
           ctxResult.mode === "nearby"
@@ -578,8 +596,34 @@ export class ChatSidebar {
 
     const paint = () => {
       frame = 0;
-      body.innerHTML = renderMarkdown(answer);
-      this.scrollToEnd();
+      body.innerHTML = renderMarkdown(parseSources(answer, sources).body);
+    };
+
+    const finish = () => {
+      const parsed = parseSources(answer, sources);
+      body.innerHTML = renderMarkdown(parsed.body);
+      if (parsed.body) this.conversation.push({ role: "assistant", content: parsed.body });
+      if (!hasDoc || !parsed.body) return;
+      const footer = el("div", { class: "pe-sources" }, [
+        el("div", { text: t(lang, parsed.references.length ? "sbSourceTitle" : "sbSourceNone") }),
+      ]);
+      for (const ref of parsed.references) {
+        const button = el("button", {
+          type: "button", class: "pe-source-link", text: t(lang, "sbQuotePage", { page: ref.page }),
+          onclick: () => {
+            if (deck && pptViewer.isOpen() && pptViewer.getDeck() === deck) {
+              pptViewer.scrollToPage(ref.page);
+            } else if (pdf && !pptViewer?.isOpen() && app.pdfDocument === pdf) {
+              app.page = ref.page;
+            } else {
+              button.disabled = true;
+              button.textContent = t(lang, "sbSourceClosed");
+            }
+          },
+        });
+        footer.append(el("div", { class: "pe-source-row" }, [button, el("q", { text: ref.quote })]));
+      }
+      wrapper.append(footer);
     };
 
     try {
@@ -604,8 +648,7 @@ export class ChatSidebar {
         frame = 0;
       }
       body.classList.remove("pe-streaming");
-      body.innerHTML = renderMarkdown(answer);
-      this.conversation.push({ role: "assistant", content: answer });
+      finish();
     } catch (error) {
       if (frame) {
         cancelAnimationFrame(frame);
@@ -614,8 +657,7 @@ export class ChatSidebar {
       body.classList.remove("pe-streaming");
       if (error?.name === "AbortError") {
         if (answer) {
-          body.innerHTML = renderMarkdown(answer);
-          this.conversation.push({ role: "assistant", content: answer });
+          finish();
         } else {
           wrapper.remove();
         }
@@ -631,7 +673,6 @@ export class ChatSidebar {
       this.streaming = false;
       this.abortController = null;
       this.updateSendButton();
-      this.scrollToEnd();
     }
   }
 
@@ -646,16 +687,4 @@ export class ChatSidebar {
     this.textarea.disabled = this.streaming;
   }
 
-  scrollToEnd(force = false) {
-    if (!this.mounted) {
-      return;
-    }
-    const container = this.messagesEl;
-    const nearBottom = container.scrollHeight - container.scrollTop - container.clientHeight < 160;
-    if (force || nearBottom) {
-      requestAnimationFrame(() => {
-        container.scrollTop = container.scrollHeight;
-      });
-    }
-  }
 }

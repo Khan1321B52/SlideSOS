@@ -11,6 +11,22 @@
 import { el, icon } from "./dom.js";
 import { t } from "./i18n.js";
 
+// PDFDocumentProxy identity prevents notes from following a filename into a different PDF.
+const convertedNotes = new WeakMap();
+
+export function bindConvertedSlides(pdf, slides, currentSlide) {
+  const originals = slides.filter(slide => !slide.isMediaGallery);
+  const pages = originals.length === pdf.numPages ? originals : originals.filter(slide => !slide.isHidden);
+  if (pages.length !== pdf.numPages) return null;
+  convertedNotes.set(pdf, pages.map(slide => slide.notes || ""));
+  const index = pages.findIndex(slide => slide.pageNumber >= currentSlide);
+  return index < 0 ? pages.length : index + 1;
+}
+
+export function getConvertedNotes(pdf, page) {
+  return convertedNotes.get(pdf)?.[page - 1] || "";
+}
+
 function normalizeRect(x1, y1, x2, y2) {
   return {
     left: Math.min(x1, x2),
@@ -242,7 +258,8 @@ export async function captureCurrentPage({ includeImage = true, pptViewer = null
     }
   }
 
-  if (!text && !image) {
+  const notes = getConvertedNotes(doc, targetPage);
+  if ((!text && !image && !notes) || app.pdfDocument !== doc) {
     return null;
   }
 
@@ -250,7 +267,7 @@ export async function captureCurrentPage({ includeImage = true, pptViewer = null
     pageNumber: targetPage,
     pages: [targetPage],
     text,
-    notes: "",
+    notes,
     image,
     isFullPage: true,
     isPpt: false,

@@ -645,6 +645,7 @@
 }
 
 .pe-messages {
+  overflow-anchor: none;
   flex: 1 1 auto;
   display: flex;
   flex-direction: column;
@@ -2134,7 +2135,8 @@
   gap: 24px;
 }
 
-.pe-ppt-legacy-banner {
+.pe-ppt-layout-guide {
+  box-sizing: border-box;
   width: min(var(--pe-ppt-width), 100%);
   padding: 10px 14px;
   border: 1px solid var(--pe-line-strong);
@@ -2143,6 +2145,14 @@
   color: var(--pe-fg-dim);
   font-size: 12px;
   line-height: 1.55;
+}
+
+.pe-ppt-layout-guide summary {
+  cursor: pointer;
+}
+
+.pe-ppt-layout-guide p {
+  margin: 8px 0;
 }
 
 .pe-ppt-page {
@@ -2380,4 +2390,34 @@
     padding: 0 18px 10px;
     overflow-x: auto;
   }
+}
+
+.pe-sources {
+  border-top: 1px solid var(--pe-line);
+  padding: 6px 0;
+  font-size: 0.85em;
+  overflow-wrap: anywhere;
+}
+
+.pe-source-row {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  margin-top: 4px;
+}
+
+.pe-source-link {
+  flex: none;
+  padding: 3px 4px;
+  border: 0;
+  background: transparent;
+  color: var(--pe-accent);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.pe-source-link:disabled {
+  opacity: 0.7;
+  cursor: default;
 }

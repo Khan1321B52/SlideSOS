@@ -1,11 +1,11 @@
 # SlideSOS — 课堂课件应急回答助手
 
-**上课突然被老师点名？把 PDF / PPTX / PPT 课件拖进浏览器，SlideSOS 结合整份课件上下文与讲稿备注，3 秒给出「可直接照着念」的应急口头回答。**
+**上课突然被老师点名？把 PDF / PPTX / PPT 课件拖进浏览器，SlideSOS 结合课件上下文与讲稿备注，生成「可直接照着念」的应急口头回答。**
 
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache--2.0-black.svg)](LICENSE)
 [![Formats](https://img.shields.io/badge/slides-PDF%20%7C%20PPTX%20%7C%20PPT-black.svg)](#核心功能)
 [![Browsers](https://img.shields.io/badge/Chrome%20%7C%20Edge%20%7C%20Firefox-MV3%20%2F%20MV2-black.svg)](#安装指南推荐-chrome--edge)
-[![Zero Backend](https://img.shields.io/badge/backend-none%20%28100%25%20local%29-black.svg)](#隐私与安全)
+[![Zero Backend](https://img.shields.io/badge/backend-no%20project%20server-black.svg)](#隐私与安全)
 
 > **English Summary:** *SlideSOS* is a zero-backend browser extension (Chrome / Edge / Brave MV3 + Firefox MV2) built for surviving live classroom cold-calls. Drop in any `.pdf`, `.pptx`, or legacy `.ppt` slide deck to get instant **speak-out-loud emergency answers**, advance cold-call question predictions, flowchart/diagram visual region Q&A, full-deck + PPT speaker-notes context injection, and API-key-free shareable teacher prompt presets.
 
@@ -34,8 +34,9 @@
 - **原生支持 PDF / PPTX / PPT 三种课件格式**
   - **PDF**：基于 [PDF.js](https://github.com/mozilla/pdf.js) 渲染，支持在线 PDF 自动接管与本地拖放。
   - **PPTX**：纯浏览器本地解压解析（基于原生 `DecompressionStream`），还原页面文字、表格、SmartArt 流程图节点、内嵌高清图片，并自动提取 **老师讲稿备注（Speaker Notes）** 显示在每页下方并注入上下文。
+  - 如果图形缺失或文字错位，Windows 用户可安装本地转换助手，打开 PPTX 或 PPT 后点击 **「用 PDF 版式查看」**，由本机 LibreOffice 排版并打开 PDF。也可在 PowerPoint 或 LibreOffice 手动导出，再点「打开已导出的 PDF」。普通幻灯片 PDF 通常不含讲稿备注。
   - **旧版 PPT（Office 97–2003）**：内置纯 JS OLE2 二进制解析器，兼容提取中文 UTF-16LE / 英文文字与内嵌 PNG/JPEG 图片。
-- **3 秒应急口头回答结构（拒绝长篇大论）**
+- **简短的课堂口头回答**
   - 内置 4 套面向课堂场景的预设：**通用 · 点名救急回答**、**图表 · 流程图 / 架构图拆解**、**留白 · 思考题 / 推导题救场**、**专业课 · 文献精读**。
   - 侧栏顶部下拉框一键切换不同老师预设，支持完整增删改与无 Key JSON 分享。
 - **零背快捷键、免强制框选**
@@ -43,8 +44,8 @@
   - **一键预测点名题**（PPT 每页卡片顶部 / 侧栏快捷按钮）。
   - **划词即出浮条**：在 PDF 或 PPT 中划选任意术语，立刻弹出「翻译 / 救急回答」。
   - **框选图表 / 局部公式**（`Shift + S`）：在 PDF 和 PPT 上都能直接框选任意局部区域，松手点 **⚡**（或按 `Enter`）立刻出应急回答，或点 **✓** 发进侧栏自己补充老师的问题。
-- **全本上下文自动注入（内存缓存、多轮不重复扣 Token）**
-  - 6 万字内自动注入整份课件全文（含 PPT 讲稿备注），超长课件自动降级为当前页前后 ±5 页；AI 能看懂前几页出现过的缩写与前置机制。
+- **按课件长度提供上下文**
+  - 自动模式下，提取文字不超过 6 万字符时提供整份课件文字（含 PPT 讲稿备注）；超过时只提供当前页及前后各 5 页，可能遗漏更远的相关内容。浏览器缓存只减少重复提取，每轮仍会发送上下文；输入 Token 是否按缓存计费取决于模型服务商。
 - **主流国内大模型开箱即用 + 一键测试连接**
   - 内置 **DeepSeek、智谱 BigModel（`glm-4v-flash` 识图）、阿里百炼（`qwen-vl-max`）、Moonshot Kimi、硅基流动、OpenAI、OpenRouter、本地 Ollama（免 Key）**，支持在设置里直接点 **「测试连接」** 测通并看延迟。
 
@@ -74,6 +75,18 @@
 > **提示**：由于 Firefox 正式版强制要求永久扩展经过 Mozilla 官方签名，普通用户更推荐使用上面的 **Chrome / Edge** 方式，30 秒即可免认证永久安装。
 
 ---
+
+## Windows 可选安装：用 PDF 版式查看幻灯片
+
+先安装包含 Impress 的桌面版 LibreOffice（默认安装位置），再从 [Releases](https://github.com/Khan1321B52/SlideSOS/releases) 下载并完整解压 `slidesos-windows-helper.zip`。在含 `install.ps1` 的文件夹打开 Windows PowerShell，按浏览器任选一条命令。Chrome / Edge 用户请把 `YOUR_EXTENSION_ID` 替换为 `chrome://extensions` 或 `edge://extensions` 中 SlideSOS 的实际 ID。
+
+```powershell
+.\install.ps1 -Browser Chrome -ExtensionId YOUR_EXTENSION_ID
+.\install.ps1 -Browser Edge -ExtensionId YOUR_EXTENSION_ID
+.\install.ps1 -Browser Firefox
+```
+
+安装仅针对当前 Windows 用户。打开 PPTX 或 PPT 后点击 **「用 PDF 版式查看」**，按提示允许扩展与本机程序通信。需要卸载时运行 `.\install.ps1 -Browser Chrome -Uninstall`，将浏览器名替换为实际使用的浏览器。详见[助手安装与排查](native/README.md)。
 
 ## 1 分钟配置 AI 模型
 
@@ -121,9 +134,11 @@
 
 ## 隐私与安全
 
-- 所有 PDF / PPTX / PPT 的解压、渲染、文本提取与画面裁剪均 **100% 在你本机浏览器内完成**，不经过任何第三方中转服务器。
-- 仅当你主动触发翻译或 AI 救急回答时，对应文字/截图会发往 Google 翻译或 **你自己配置的 AI 接口**。
-- API Key 仅保存在本机 `storage.local`；导出分享预设 JSON 时强制剥离 API Key 与 Base URL。
+- 浏览器在本机解析课件、提取文字和裁剪画面。选择「用 PDF 版式查看」时，扩展将本次选中的课件通过 Native Messaging 发送给本机助手，由 LibreOffice 在临时目录中转换并返回 PDF。
+- 划词翻译会将选中文字发送给 Google 翻译。AI 问答会把问题、对话记录和所选内容发往设置中的模型接口。自动上下文可能包含整份课件或附近页的文字及讲稿备注；启用识图时还会发送附带的截图。关闭课件上下文后，主动选取的内容仍随问题发送。
+- 回答下方的「课件原文」列出能在对应页匹配的引文。点击页码可回到原页。匹配原文不代表回答正确。
+- API Key 存在本机 `storage.local`，请求时用于向所配置的接口认证。分享预设不会导出 API Key 或 Base URL。不要把未授权的课件或敏感资料发送给云端服务。
+- 网络地址权限用于打开在线课件、自动接管 PDF 以及连接自定义模型地址；本地文件地址权限用于支持打开 `file://` 课件。
 
 ---
 

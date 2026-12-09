@@ -39,11 +39,12 @@ function wrapCanvasText(ctx, text, maxWidth) {
 }
 
 export class PptViewer {
-  constructor({ getUiLang, onSlideSOS, onSlidePredict, onPageChange }) {
+  constructor({ getUiLang, onSlideSOS, onSlidePredict, onPageChange, onOpenPdf }) {
     this.getUiLang = getUiLang;
     this.onSlideSOS = onSlideSOS;
     this.onSlidePredict = onSlidePredict;
     this.onPageChange = onPageChange;
+    this.onOpenPdf = onOpenPdf;
 
     this.deck = null;
     this.currentPage = 1;
@@ -96,7 +97,7 @@ export class PptViewer {
     return this.toolbarRightSlot || null;
   }
 
-  open(deck) {
+  open(deck, onConvert) {
     this.close();
     this.deck = deck;
     this.currentPage = 1;
@@ -222,11 +223,34 @@ export class PptViewer {
     // Main slides scroll container
     this.viewerEl = el("div", { class: "pe-ppt-viewer", id: "pePptViewer" });
 
-    if (deck.warnings?.includes("legacy-ppt")) {
-      this.viewerEl.append(
-        el("div", { class: "pe-ppt-legacy-banner", text: t(lang, "pptLegacyNotice") }),
-      );
-    }
+    const guide = el("details", {}, [
+      el("summary", { text: t(lang, "pptLayoutGuide") }),
+      el("p", { text: t(lang, "pptExportSteps") }),
+      el("p", { text: t(lang, "pptPdfNotes") }),
+      el("button", {
+        class: "pe-btn pe-btn-ghost", type: "button", onclick: this.onOpenPdf,
+        text: t(lang, "pptPickPdf"),
+      }),
+    ]);
+    const status = el("p", { role: "status", text: t(lang, "pptConvertHint") });
+    const convert = el("button", {
+      class: "pe-btn pe-btn-primary", type: "button", text: t(lang, "pptConvert"),
+      onclick: async () => {
+        if (convert.disabled) return;
+        convert.disabled = true;
+        status.textContent = t(lang, "pptConverting");
+        try {
+          await onConvert();
+          status.textContent = t(lang, "pptConvertHint");
+        } catch (error) {
+          status.textContent = t(lang, "pptConvertFailed", { message: error.message });
+          guide.open = true;
+        } finally {
+          convert.disabled = false;
+        }
+      },
+    });
+    this.viewerEl.append(el("section", { class: "pe-ppt-layout-guide" }, [convert, status, guide]));
 
     for (const slide of deck.slides) {
       this.viewerEl.append(this.renderSlideCard(slide, deck, lang));

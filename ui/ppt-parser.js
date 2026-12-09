@@ -691,6 +691,7 @@ export async function parsePptx(buffer, fileName = "slides.pptx") {
 
     slides.push({
       pageNumber: i + 1,
+      isHidden: /^(0|false)$/i.test(findFirst(slideTree, "sld")?.attrs.show || ""),
       background: bgHex,
       isDark: isDarkHex(bgHex),
       elements,

@@ -6,6 +6,7 @@
     dist/slidesos-chromium.zip
     dist/slidesos-firefox.zip
     dist/slidesos-firefox.xpi   (unsigned XPI for Dev/Nightly or web-ext sign)
+    dist/slidesos-windows-helper.zip (optional local LibreOffice integration)
 
 Both packages share everything except the manifest, background script, and icons,
 so the sources stay single copy.
@@ -24,6 +25,7 @@ DIST = os.path.join(ROOT, "dist")
 PACKAGE_PREFIX = "slidesos"
 
 SHARED = ["ui", "pdfjs", "popup", "icons"]
+HELPER_FILES = ["Converter.cs", "build.ps1", "install.ps1", "README.md"]
 
 IGNORED_SUFFIXES = (".map", ".DS_Store")
 IGNORED_DIRS = {"plan", "tools", "dist", "sample", ".git", ".github"}
@@ -153,31 +155,45 @@ def clean_legacy_archives() -> None:
             os.remove(old_path)
 
 
+def zip_windows_helper() -> None:
+    archive = os.path.join(DIST, f"{PACKAGE_PREFIX}-windows-helper.zip")
+    with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as bundle:
+        for filename in HELPER_FILES:
+            bundle.write(os.path.join(ROOT, "native", filename), filename)
+        for filename in ("LICENSE", "NOTICE"):
+            bundle.write(os.path.join(ROOT, filename), filename)
+    print(f"  windows   -> {os.path.relpath(archive, ROOT)}")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--only",
-        choices=sorted(VARIANTS),
+        choices=sorted([*VARIANTS, "windows-helper"]),
         action="append",
         help="build a single target (may be repeated)",
     )
     args = parser.parse_args()
 
     version = validate_manifests()
-    targets = args.only or ["firefox", "chromium"]
+    targets = args.only or [*VARIANTS, "windows-helper"]
+    browsers = [target for target in targets if target in VARIANTS]
     os.makedirs(DIST, exist_ok=True)
     clean_legacy_archives()
 
     print(f"SlideSOS v{version}")
     print("Building:")
-    for target in targets:
+    for target in browsers:
         build_variant(target)
 
     print("Packaging:")
-    for target in targets:
+    for target in browsers:
         zip_variant(target, os.path.join(DIST, target))
+    if "windows-helper" in targets:
+        zip_windows_helper()
 
-    print("\nDistribution quick notes:")
+    if browsers:
+        print("\nDistribution quick notes:")
     if "chromium" in targets:
         print("  - Chrome / Edge / Brave (zero-auth permanent install):")
         print("    Load unpacked dist/chromium or unzip dist/slidesos-chromium.zip")

@@ -1,9 +1,10 @@
 {
   "manifest_version": 3,
   "name": "SlideSOS",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "课堂课件应急回答助手（支持 PDF / PPTX / PPT）：结合整份课件上下文与自定义老师预设，一键生成可直接照着念的口头回答、提前预测点名题、框选识图拆解流程图。",
   "minimum_chrome_version": "116",
+  "optional_permissions": ["nativeMessaging"],
   "permissions": [
     "storage",
     "clipboardWrite",

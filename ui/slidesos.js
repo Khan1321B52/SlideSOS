@@ -15,7 +15,8 @@ import { ChatSidebar } from "./sidebar.js";
 import { openSettingsPanel } from "./settings-panel.js";
 import { createHotkeyManager, shortcutText } from "./shortcuts.js";
 import { getTranslatePopup } from "./translate.js";
-import { captureCurrentPage, startRegionCapture } from "./capture.js";
+import { bindConvertedSlides, captureCurrentPage, startRegionCapture } from "./capture.js";
+import { convertPresentation } from "./native-converter.js";
 import { hasUsableCredentials } from "./ai.js";
 import { extensionUrl } from "./compat.js";
 import { resolveUiLang, t } from "./i18n.js";
@@ -34,6 +35,7 @@ let toolbarGroup = null;
 let selectionBarEl = null;
 let dropzoneOverlay = null;
 let localFileInput = null;
+let loadGeneration = 0;
 
 function uiLang() {
   return resolveUiLang(settings?.uiLanguage);
@@ -123,13 +125,15 @@ function detectDeckKind(name = "", type = "") {
   return "";
 }
 
+const COURSEWARE_TYPES = ".pdf,.pptx,.ppt,application/pdf,application/vnd.openxmlformats-officedocument.presentationml.presentation,application/vnd.ms-powerpoint";
+
 function ensureLocalFileInput() {
   if (localFileInput) {
     return localFileInput;
   }
   localFileInput = el("input", {
     type: "file",
-    accept: ".pdf,.pptx,.ppt,application/pdf,application/vnd.openxmlformats-officedocument.presentationml.presentation,application/vnd.ms-powerpoint",
+    accept: COURSEWARE_TYPES,
     style: "display:none",
   });
   localFileInput.addEventListener("change", async () => {
@@ -143,8 +147,33 @@ function ensureLocalFileInput() {
   return localFileInput;
 }
 
-function pickLocalFile() {
-  ensureLocalFileInput().click();
+function pickLocalFile(event, pdfOnly = false) {
+  const input = ensureLocalFileInput();
+  input.accept = pdfOnly ? ".pdf,application/pdf" : COURSEWARE_TYPES;
+  input.click();
+}
+
+async function convertOpenPresentation(deck, buffer) {
+  const generation = loadGeneration;
+  const isCurrent = () => generation === loadGeneration && pptViewer?.getDeck() === deck;
+  if (!isCurrent()) return;
+  const data = await convertPresentation(buffer, deck.format);
+  if (!isCurrent()) return;
+  const app = window.PDFViewerApplication;
+  const filename = deck.title.replace(/\.(pptx?)$/i, "") + ".pdf";
+  await app.open({ data, originalUrl: filename });
+  if (!isCurrent() || !app.pdfDocument) return;
+  const pdf = app.pdfDocument;
+  const page = bindConvertedSlides(pdf, deck.slides, pptViewer.getCurrentPage());
+  pptViewer.close();
+  app.setTitleUsingUrl(filename);
+  mountToolbarButtons();
+  sidebar?.syncChrome();
+  const restorePage = () => {
+    if (page && generation === loadGeneration && app.pdfDocument === pdf) app.page = page;
+  };
+  if (app.isInitialViewSet) restorePage();
+  else app.eventBus.on("documentinit", restorePage, { once: true });
 }
 
 function ensurePptViewer() {
@@ -154,17 +183,20 @@ function ensurePptViewer() {
       onSlideSOS: (pageNumber) => runPageAction("explain", pageNumber).catch(() => {}),
       onSlidePredict: (pageNumber) => runPageAction("predict", pageNumber).catch(() => {}),
       onPageChange: () => sidebar?.syncChrome(),
+      onOpenPdf: () => pickLocalFile(null, true),
     });
   }
   return pptViewer;
 }
 
-async function openPresentationBuffer(arrayBuffer, fileName) {
+async function openPresentationBuffer(arrayBuffer, fileName, generation) {
+  if (generation !== loadGeneration) return;
   const pill = showLoadingPill(t(uiLang(), "pptOpening"));
   try {
     const deck = await parsePresentation(arrayBuffer, fileName);
     const viewer = ensurePptViewer();
-    viewer.open(deck);
+    if (generation !== loadGeneration) return;
+    viewer.open(deck, () => convertOpenPresentation(deck, arrayBuffer));
     document.title = `${fileName} — SlideSOS`;
     hideEmptyDropzone();
     mountToolbarButtons();
@@ -194,9 +226,10 @@ async function openLocalFileObject(file) {
     return;
   }
 
+  const generation = ++loadGeneration;
   if (kind === "pptx" || kind === "ppt") {
     const buffer = await file.arrayBuffer();
-    await openPresentationBuffer(buffer, file.name);
+    await openPresentationBuffer(buffer, file.name, generation);
     return;
   }
 
@@ -214,7 +247,9 @@ async function openLocalFileObject(file) {
   const pill = showLoadingPill();
   try {
     const data = new Uint8Array(await file.arrayBuffer());
+    if (generation !== loadGeneration) return;
     await app.open({ data, originalUrl: file.name });
+    if (generation !== loadGeneration) return;
     document.title = `${file.name} — SlideSOS`;
     hideEmptyDropzone();
     mountToolbarButtons();
@@ -706,9 +741,7 @@ function showLoadError(url, error, { isPpt = false } = {}) {
   };
 
   const hintText = isPpt
-    ? isZh
-      ? "若该旧版 .ppt 已加密或包含特殊格式，请在 PowerPoint / WPS 中「另存为 .pptx 或导出 PDF」后拖入窗口即可秒开。"
-      : "If this legacy .ppt is encrypted or uses an older binary variant, save it as .pptx or PDF in PowerPoint/WPS and drop it here."
+    ? t(uiLang(), "pptExportSteps")
     : isZh
       ? "如果这是本地文件或需要登录的链接，建议先下载后直接把 .pdf / .pptx / .ppt 拖进本窗口即可立即打开。"
       : "If this requires sign-in or is a local file, download it and drag the .pdf / .pptx / .ppt straight into this window.";
@@ -754,6 +787,7 @@ function showLoadError(url, error, { isPpt = false } = {}) {
 
 /** Loads a PDF or PPT/PPTX URL into the appropriate viewer. */
 async function loadSlideUrlIntoViewer(url) {
+  const generation = ++loadGeneration;
   const cleanPath = String(url || "").split("#")[0].split("?")[0];
   const isPptUrl = /\.(pptx|ppt)$/i.test(cleanPath);
 
@@ -767,7 +801,7 @@ async function loadSlideUrlIntoViewer(url) {
       const buffer = await response.arrayBuffer();
       pill.remove();
       const fileName = decodeURIComponent(cleanPath.split("/").pop() || "slides.pptx");
-      await openPresentationBuffer(buffer, fileName);
+      await openPresentationBuffer(buffer, fileName, generation);
     } catch (error) {
       pill.remove();
       console.warn("[SlideSOS] could not fetch PPT URL", error);
@@ -881,6 +915,13 @@ async function boot() {
   const app = await waitForViewer();
 
   // Hide empty dropzone whenever the user opens a file via stock PDF.js UI too.
+  app.eventBus?.on("fileinputchange", () => {
+    ++loadGeneration;
+    if (pptViewer?.isOpen()) {
+      pptViewer.close();
+      mountToolbarButtons();
+    }
+  });
   app.eventBus?.on("documentloaded", () => {
     hideEmptyDropzone();
     sidebar?.syncChrome();
